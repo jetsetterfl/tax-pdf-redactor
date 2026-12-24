@@ -492,3 +492,71 @@ def test_program_on_the_old_port_is_not_taken_for_ours(tmp_path, monkeypatch):
     assert launch.running() is None
     fake.shutdown()
     assert seen and "our-secret" not in "".join(seen)
+
+
+@pytest.mark.parametrize("printed,behind", [("divorces", "divorce"), ("508", "SOB")])
+def test_hidden_text_that_is_part_of_or_looks_like_what_is_printed(tmp_path, printed, behind):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), printed, fontsize=12)
+    p.insert_text((40, 200), behind, fontsize=12, render_mode=3)
+    assert behind not in text_of(result(doc, tmp_path)).replace(printed, "")
+
+
+def test_hidden_amount_under_a_visible_one_offers_neither_as_text(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Refund 41,250", fontsize=12)
+    p.insert_text((40, 230), "Balance", fontsize=12)
+    p.insert_text((100, 230), "12,345", fontsize=12)
+    p.insert_text((100, 230), "12,845", fontsize=12, render_mode=3)
+    text = text_of(result(doc, tmp_path))
+    assert "41,250" in text and "12,845" not in text
+
+
+@pytest.mark.parametrize("line,value", [("Acct ab12345", "ab12345"), ("State ID number wx-9911", "wx-9911")])
+def test_lower_case_account_and_id(line, value):
+    assert value in hidden(line, people=[])
+
+
+def test_small_unreadable_mark_on_an_empty_page_is_withheld(tmp_path):
+    doc = pymupdf.open()
+    filler(doc.new_page())
+    p = doc.new_page()
+    for k in range(9):  # a short scribble
+        p.draw_line((300 + 6 * k, 400), (303 + 6 * k, 409 - k % 3 * 4), width=1.2)
+    doc.new_page()  # really empty
+    q = doc.new_page()
+    q.insert_text((280, 400), "Continued", fontsize=14)
+    res = result(doc, tmp_path)
+    withheld = {n for n, text in res.questions if "whole page is blacked out" in text}
+    assert withheld == {2}
+
+
+def test_pale_words_in_a_picture_cut_into_strips(tmp_path):
+    big = pymupdf.open()
+    s = big.new_page(width=70, height=16)
+    s.insert_text((3, 12), "222-33-4444", fontsize=11, color=(0.72, 0.72, 0.72))
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    for k in range(4):
+        p.insert_image(pymupdf.Rect(40, 200 + 4 * k, 110, 204 + 4 * k),
+                       pixmap=s.get_pixmap(dpi=288, clip=pymupdf.Rect(0, 4 * k, 70, 4 * k + 4)))
+    assert dark(result(doc, tmp_path), pymupdf.Rect(40, 200, 110, 216)) > 0.4
+
+
+def test_ssn_only_in_a_picture_counts_beside_a_typed_one(tmp_path):
+    card = pymupdf.open()
+    c = card.new_page(width=300, height=60)
+    c.insert_text((10, 35), "SSN 123-45-6789", fontsize=16)
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "SSN 222-33-4444", fontsize=12)
+    p.insert_image(pymupdf.Rect(40, 300, 340, 360), pixmap=c.get_pixmap(dpi=300))
+    doc.save(tmp_path / "in.pdf")
+    _, pages = redactor.read_document((tmp_path / "in.pdf").read_bytes(), log=lambda *_: None)
+    assert {"222334444", "123456789"} <= set(redactor.make_draft([pages]).numbers)

@@ -270,11 +270,11 @@ NUMBER_WORD = re.compile(r"\W*(?:number|no\b|num\b|nbr|#|:|ending|ID\b)", re.I)
 ADJACENT: list[tuple[str, re.Pattern, re.Pattern]] = [
     ("pin", re.compile(r"\bPINs?\b|Personal identification number"), re.compile(r"\d{5,6}")),
     ("account", re.compile(r"(?<!capital )\baccount\b(?! analysis)|\bacct\b|\ba/c\b|\brouting\b|\bRTN\b|\bIBAN\b", re.I),
-     re.compile(r"(?=(?:[^\d]*\d){5})[A-Z0-9-]+")),
+     re.compile(r"(?=(?:[^\d]*\d){5})[A-Z0-9-]+", re.I)),
     ("address", re.compile(r"\bApt\.? n\w\b", re.I),
      re.compile(r"\d{1,4}[A-Z]?|[A-Z]-?\d{1,4}|[A-Z]")),
     ("id", re.compile(r"state [i1l]d\b|\bcontr\S+ number|licen[sc]e (?:number|no)|driver.?s licen[sc]e|passport", re.I),
-     re.compile(r"(?=(?:[^\d]*\d){4})[A-Z0-9-]+")),
+     re.compile(r"(?=(?:[^\d]*\d){4})[A-Z0-9-]+", re.I)),
 ]
 NOT_ADJACENT = re.compile(r"\d{2}-\d{7}|\d{5}-\d{4}|(?:19|20)\d\d-(?:19|20)?\d\d")
 ADDRESS_LABEL = re.compile(
@@ -904,19 +904,28 @@ class PageState:
             for y in range(int(o.y0 // 20), int(o.y1 // 20) + 1):
                 lines.setdefault(y, []).append(o)
 
-        def seen(w: Word) -> bool:
-            text = norm(w.text).translate(FOLD)
+        def read(w: Word) -> str:
+            """What OCR reads where this word stands."""
             near = {id(o): o for y in range(int(w.y0 // 20), int(w.y1 // 20) + 1) for o in lines.get(y, [])}
             mx, my = (w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2
             here = [o for o in near.values()
                     if (o.x0 <= mx <= o.x1 and o.y0 - 2 <= my <= o.y1 + 2)
                     or (w.x0 <= (o.x0 + o.x1) / 2 <= w.x1 and w.y0 <= (o.y0 + o.y1) / 2 <= w.y1)]
-            read = "".join(norm(o.text).translate(FOLD) for o in sorted(here, key=lambda o: o.x0))
-            return bool(text) and text in read  # nearly alike is not enough: hidden text can differ by a letter
+            return "".join(norm(o.text) for o in sorted(here, key=lambda o: o.x0))
 
-        native = [w for w in self.native
-                  if not any(w.rect.intersects(r) for r in by_hand) and not covered(w, burned) and seen(w)]
+        def seen(w: Word) -> bool:
+            # Exactly, because hidden text can differ from what is printed by a letter. Only a
+            # plain number may be read with look-alike letters, as in 5O8 for 508.
+            text, printed = norm(w.text), read(w)
+            return bool(text) and (text == printed or text.isdigit() and text == printed.translate(FOLD))
+
+        open_words = [w for w in self.native
+                      if not any(w.rect.intersects(r) for r in by_hand) and not covered(w, burned)]
+        native = [w for w in open_words if seen(w)]
         base = [w.rect for w in native]
+        # Where the PDF and OCR disagree about an amount, neither is trusted: it stays in the
+        # picture, but a wrong figure must not be offered as text.
+        base += [w.rect for w in open_words if len(norm(w.text)) > 2 and norm(w.text).isdigit() and not seen(w)]
         return native + [w for w in self.visible if not covered(w, burned) and not covered(w, base)]
 
 
@@ -1011,8 +1020,9 @@ class Document:
         """Is anything here that could hold words the PDF does not know as text? That is any
         image bigger than a check mark, and drawings with enough curves to be letters."""
         page = self.doc[n]
-        if any(min(r.width, r.height) > 6 for i in page.get_image_info() if (r := pymupdf.Rect(i["bbox"]))):
-            return True
+        images = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
+        if any(min(r.width, r.height) > 6 for r in images) or sum(abs(r.get_area()) for r in images) > 200:
+            return True  # the total also catches a picture cut into thin strips
         return sum(item[0] == "c" for d in page.get_cdrawings() for item in d["items"]) > 60
 
     def native_words(self, n: int) -> list[Word]:
@@ -1038,9 +1048,12 @@ class Document:
         state.others = self.slanted_text(n)
         state.pictures = self.has_pictures(n) or len(state.native) < 20
         if readable(best) + readable(state.native) < 5:
+            # Almost no words. Unless the page is blank, or what is on it was read clearly, hide it all.
             pix = self.render(n, 72)
-            dark = sum(pix.samples.count(bytes([v])) for v in range(225))
-            state.withheld = dark > 0.002 * pix.width * pix.height
+            for w in best:
+                if w.conf >= 70:
+                    pix.set_rect((w.rect + (-2, -2, 2, 2)).irect, (255,) * pix.n)
+            state.withheld = sum(pix.samples.count(bytes([v])) for v in range(225)) > 40
         return state
 
 
@@ -1394,7 +1407,9 @@ def make_draft(documents: list[list[PageState]]) -> Draft:
         exact = streets(found)
         d.streets += exact + [x for x in streets(found_ocr) if not any(alike(norm(x), norm(y)) for y in exact)]
         # A misread digit would look like another person, so prefer the exact text.
-        numbers = [f for f in found if f.kind in {"ssn", "account"}] or found_ocr
+        exact_numbers = [f for f in found if f.kind in {"ssn", "account"}]
+        numbers = exact_numbers + [f for f in found_ocr
+                                   if not any(alike(f.secret, x.secret) for x in exact_numbers)]
         for f in numbers:
             if f.kind in {"ssn", "account"} and len(f.secret) >= 5:
                 d.numbers.setdefault(f.secret, f.kind)
