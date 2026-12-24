@@ -777,3 +777,25 @@ def test_listed_street_whose_1_was_read_as_a_letter():
         w.conf, w.ocr = 90, True
     found = redactor.detect(words, redactor.Profile([ME], ["12 Oakhollow"]))
     assert "l2 Oakhollow" in " ".join(f.text for f in found) or "2 Oakhollow" in " ".join(f.text for f in found)
+
+
+def test_every_way_an_edge_and_a_1_can_be_confused():
+    """Each number is printed with or without a box edge on each side, and its own first and
+    last 1s are read as lines or letters."""
+    missed = []
+    for number in ("123-45-6781", "123-45-6711", "113-45-6789", "223-45-6789", "11-3456711", "12-3456781",
+                   "111-867-5311", "555-867-5301"):
+        head, tail = len(number) - len(number.lstrip("1")), len(number) - len(number.rstrip("1"))
+        middle = number[head:len(number) - tail]
+        starts = {edge + one * head for edge in ("", "|", "||", "l") for one in ("1", "|", "l", "I")}
+        ends = {one * tail + edge for edge in ("", "|", "||", "l") for one in ("1", "|", "l", "I")}
+        for a in starts:
+            for b in ends:
+                printed = a + middle + b
+                words = lay(f"It is {printed} here")
+                for w in words:
+                    w.conf, w.ocr = 90, True
+                if not any(printed[len(a):len(printed) - len(b)] in f.text
+                           for f in redactor.detect(words, redactor.Profile([ME], []))):
+                    missed.append(printed)
+    assert not missed, (len(missed), missed[:40])

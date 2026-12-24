@@ -570,8 +570,8 @@ def wrapped(rows: list[Row], text: list[str]):
                     yield found
 
 
-LEFT_EDGE = re.compile(r"^(?:[|_!]+(?=\w)|[Il]+(?=\d))")
-RIGHT_EDGE = re.compile(r"(?:(?<=\w)[|_!]+|(?<=\d)[Il]+)$")
+LEFT_EDGE = re.compile(r"^(?:[|_!Il]+(?=-?\d)|[|_!]+(?=\w))")
+RIGHT_EDGE = re.compile(r"(?:(?<=\d)[|_!Il]+|(?<=\w)[|_!]+)$")
 
 
 def detect(words: list[Word], profile: Profile, **how) -> list[Finding]:
@@ -581,27 +581,26 @@ def detect(words: list[Word], profile: Profile, **how) -> list[Finding]:
     "123-45-6789|", "123-45-678|". Nobody can tell which it was, so words with such a mark are
     read both ways, and hidden if either way is private.
     """
-    lefts, rights = (any(w.ocr and edge.search(w.text) for w in words) for edge in (LEFT_EDGE, RIGHT_EDGE))
+    marks = [(bool(LEFT_EDGE.search(w.text)), bool(RIGHT_EDGE.search(w.text))) for w in words if w.ocr]
 
-    def read(left: str | None, right: str | None) -> list[Word]:
-        """The words with marks at either end replaced. None leaves them as they are."""
+    def read(left: int | None, right: int | None) -> list[Word]:
+        """The words with that many 1s for the marks at each end. None leaves them as they are."""
         out = []
         for w in words:
             text = w.text
             if w.ocr and left is not None:
-                text = LEFT_EDGE.sub(left, text)
+                text = LEFT_EDGE.sub(lambda m: "1" * min(left, len(m[0])), text)
             if w.ocr and right is not None:
-                text = RIGHT_EDGE.sub(right, text)
+                text = RIGHT_EDGE.sub(lambda m: "1" * min(right, len(m[0])), text)
             out.append(w if text == w.text else replace(w, text=text))
         return out
 
-    out = find_private(read("", "") if lefts or rights else words, profile, **how)
-    ways = []
-    if lefts or rights:
-        ways += [(None, None), ("|", "|")]  # as printed, and "||" as an edge beside one 1
-    if lefts and rights:
-        ways += [("", None), (None, "")]
-    for left, right in ways:
+    if not any(a or b for a, b in marks):
+        return find_private(words, profile, **how)
+    ones = (0, None, 1, 2, 3)
+    ways = [(a, b) for a in ones for b in ones] if any(a and b for a, b in marks) else [(a, a) for a in ones]
+    out = find_private(read(*ways[0]), profile, **how)
+    for left, right in ways[1:]:
         for f in find_private(read(left, right), profile, **how):
             same = [g for g in out if any(a.intersects(b) for a in f.rects for b in g.rects)]
             for g in same:
