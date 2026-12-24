@@ -695,7 +695,8 @@ def test_ssn_column_wins_over_a_kept_account_label_on_the_line():
 
 @pytest.mark.parametrize("labelled,elsewhere", [("|AB12345", "AB12345"), ("AB12345", "|AB12345"),
                                                 ("|5551234", "5551234"), ("5551234", "|5551234"),
-                                                ("AB12345|", "AB12345"), ("5551234|", "5551234")])
+                                                ("AB12345|", "AB12345"), ("5551234|", "5551234"),
+                                                ("|5551234|", "5551234")])
 def test_line_beside_an_account_number_does_not_hide_it_from_the_other_pages(tmp_path, monkeypatch, labelled, elsewhere):
     doc = pymupdf.open()
     for t in ("Account number AB12345", "Moved from AB12345"):
@@ -727,7 +728,8 @@ def test_ssn_written_like_a_zip_code_whatever_stays_visible(keep):
 
 @pytest.mark.parametrize("line,value", [
     # the line is a 1
-    *[(f"It is {v} here", v) for v in ("123-45-678|", "|23-45-6789", "12-345678|", "|2-3456789", "555-867-530|")],
+    *[(f"It is {v} here", v) for v in ("123-45-678|", "|23-45-6789", "12-345678|", "|2-3456789", "555-867-530|",
+                                       "|23-45-6789|", "|123-45-678|", "123-45-678||")],
     # the line is the edge of a box
     *[(f"It is {v} here", v) for v in ("123-45-6789|", "|123-45-6789", "|123-45-6789|", "123-45-6789||", "123-45-6789l",
                                        "12-3456789|", "555-867-5309|", "|P01234567", "me@example.com|", "|Okonkwo")],

@@ -570,7 +570,8 @@ def wrapped(rows: list[Row], text: list[str]):
                     yield found
 
 
-EDGE = re.compile(r"^[|_!]+(?=\w)|(?<=\w)[|_!]+$|^[Il]+(?=\d)|(?<=\d)[Il]+$")
+LEFT_EDGE = re.compile(r"^(?:[|_!]+(?=\w)|[Il]+(?=\d))")
+RIGHT_EDGE = re.compile(r"(?:(?<=\w)[|_!]+|(?<=\d)[Il]+)$")
 
 
 def detect(words: list[Word], profile: Profile, **how) -> list[Finding]:
@@ -580,10 +581,20 @@ def detect(words: list[Word], profile: Profile, **how) -> list[Finding]:
     "123-45-6789|", "123-45-678|". Nobody can tell which it was, so words with such a mark are
     read both ways, and hidden if either way is private.
     """
-    plain = [replace(w, text=EDGE.sub("", w.text)) if w.ocr and EDGE.search(w.text) else w for w in words]
-    out = find_private(plain, profile, **how)
-    if any(a is not b for a, b in zip(plain, words)):
-        for f in find_private(words, profile, **how):
+    def without(left: bool, right: bool) -> list[Word]:
+        out = []
+        for w in words:
+            text = w.text
+            if w.ocr:
+                text = LEFT_EDGE.sub("" if left else "|", text)  # two lines are never two 1s
+                text = RIGHT_EDGE.sub("" if right else "|", text)
+            out.append(w if text == w.text else replace(w, text=text))
+        return out
+
+    out = find_private(without(True, True), profile, **how)
+    lefts, rights = (any(w.ocr and edge.search(w.text) for w in words) for edge in (LEFT_EDGE, RIGHT_EDGE))
+    for left, right in [(False, True)] * lefts + [(True, False)] * rights + [(False, False)] * (lefts and rights):
+        for f in find_private(without(left, right), profile, **how):
             same = [g for g in out if any(a.intersects(b) for a in f.rects for b in g.rects)]
             for g in same:
                 g.also.add(f.value)
