@@ -266,10 +266,13 @@ DOB_LABEL = re.compile(r"date of birth|birth ?date|\bDOB\b|\bborn\b", re.I)
 # these words after it, only the very next word can be the number.
 NUMBER_WORD = re.compile(r"\W*(?:number|no\b|num\b|nbr|#|:|ending|ID\b)", re.I)
 
+ACCOUNT_CONTEXT = re.compile(
+    r"(?<!capital )\baccount\b(?! analysis)|\bacct\b|\ba/c\b|\brouting\b|\bRTN\b|\bIBAN\b", re.I)
+
 # A printed label, and what a value beside it or just below it looks like.
 ADJACENT: list[tuple[str, re.Pattern, re.Pattern]] = [
     ("pin", re.compile(r"\bPINs?\b|Personal identification number"), re.compile(r"\d{5,6}")),
-    ("account", re.compile(r"(?<!capital )\baccount\b(?! analysis)|\bacct\b|\ba/c\b|\brouting\b|\bRTN\b|\bIBAN\b", re.I),
+    ("account", ACCOUNT_CONTEXT,
      re.compile(r"(?=(?:[^\d]*\d){5})[A-Z0-9-]+", re.I)),
     ("address", re.compile(r"\bApt\.? n\w\b", re.I),
      re.compile(r"\d{1,4}[A-Z]?|[A-Z]-?\d{1,4}|[A-Z]")),
@@ -595,29 +598,35 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
         out.append(Finding(kind, label or GENERIC[kind], rects, digits,
                            " ".join(rows[r].words[i].text for i in idx), norm(secret).translate(FOLD) if learn else ""))
 
-    def labelled(r: int, idx: list[int], context: re.Pattern, column: bool = True) -> bool:
-        """Is there a label matching `context` beside these words, or above them in their column?"""
+    def labelled(r: int, idx: list[int], context: re.Pattern, column: bool = True) -> tuple | None:
+        """Where the nearest label matching `context` is, beside these words or above them in
+        their column. A larger answer is nearer."""
         x = rows[r].words[idx[0]].x0
         before = rows[r].words[idx[0] - 1] if idx[0] else None
         if column and before and x - before.x1 < 1.8 * before.h and re.search(r"[A-Za-z]{2}", before.text):
-            return False  # it has a label of its own, so it is not part of a column
+            return None  # it has a label of its own, so it is not part of a column
         for k in range(r, -1, -1):
             if not column and rows[r].y0 - rows[k].y1 > 20:
                 break
+            near = None
             for m in context.finditer(rows[k].text):
                 own = rows[k].span(*m.span())
                 x0, x1 = rows[k].words[own[0]].x0, rows[k].words[own[-1]].x1
                 if (k == r and x0 <= x) or (k < r and x0 - 60 <= x <= x1 + 40):
-                    return True
-        return False
+                    near = (k, x0)
+            if near:
+                return near
+        return None
 
     def number_kind(r: int, idx: list[int], text: str) -> str:
+        """What a nine-digit number is: the nearest label decides, so that a routing number
+        below an SSN is not shown with its last four digits."""
         if len(re.sub(r"\D", "", text)) == 9:
-            for column in (False, True):  # the nearest label decides
-                if labelled(r, idx, SSN_CONTEXT, column):
-                    return "ssn"
-                if labelled(r, idx, EIN_CONTEXT, column):
-                    return "ein"
+            for column in (False, True):
+                near = {kind: at for kind, context in (("account", ACCOUNT_CONTEXT), ("ssn", SSN_CONTEXT), ("ein", EIN_CONTEXT))
+                        if (at := labelled(r, idx, context, column))}
+                if near:
+                    return max(near, key=near.get)
         return "number"
 
     def split(text: str) -> list[str]:
@@ -650,7 +659,7 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
         for s, kind in (seeds or {}).items():
             if len(s) < 8:  # short: only as a whole word, so the amount 5,550,199 is not account 5550199
                 for idx, tok in (*row.tokens(), *row.grouped()):
-                    if "," not in tok and tok.lower().translate(FOLD) == s:
+                    if "," not in tok and not re.search(r"\d\.\d\d?$", tok) and norm(tok).translate(FOLD) == s:
                         add(kind, r, idx, s)
                 continue
             for m in re.finditer(re.escape(s), row.norm):
@@ -671,6 +680,8 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
                     continue
                 if kind == "ein" and "-" not in m[0] and not labelled(r, idx, EIN_CONTEXT):
                     continue
+                if kind == "zip4" and number_kind(r, idx, m[0]) != "number":
+                    kind = "account"  # an account number can be written like a ZIP+4
                 add(number_kind(r, idx, m[0]) if kind == "number" else kind, r, idx, m[0])
         for idx, tok in row.tokens():
             if len(idx) >= 7:  # one digit per box

@@ -600,3 +600,32 @@ def test_long_returns_are_read_a_few_pages_at_a_time():
         for x in redactor.in_turn(pool, lambda n: n * 2, items()):
             done.append(x)
     assert done == [2 * n for n in range(200)]
+
+
+def kinds(*lines, **kw):
+    return {f.text: (f.kind, f.label) for f in redactor.detect(lay(*lines), redactor.Profile([ME], []), **kw)}
+
+
+def test_account_number_written_like_a_zip_code():
+    assert kinds("Account number 12345-6789")["12345-6789"] == ("account", "[ACCOUNT]")
+    assert kinds("Springfield, IL 62704-1234")["62704-1234"][1] == "62704"
+    assert kinds("Account number 5551234567", "Springfield, IL 62704-1234")["62704-1234"][1] == "62704"
+
+
+def test_routing_number_below_an_ssn_is_not_shown_as_one():
+    found = kinds("Social security number", "222334444", "", "Routing number", "021000021")
+    assert found["021000021"] == ("account", "[ACCOUNT]") and found["222334444"][0] == "ssn"
+    found = kinds("Routing number", "021000021", "", "Social security number", "222334444")
+    assert found["021000021"][0] == "account" and found["222334444"][0] == "ssn"
+
+
+def test_dashed_account_number_is_found_again_elsewhere(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Account number AB-12345", fontsize=12)
+    q = doc.new_page()
+    filler(q)
+    q.insert_text((40, 200), "Moved out of AB-12345 in March, leaving 12,345 and 123.45", fontsize=12)
+    text = text_of(result(doc, tmp_path))
+    assert "AB-12345" not in text and "12,345" in text and "123.45" in text
