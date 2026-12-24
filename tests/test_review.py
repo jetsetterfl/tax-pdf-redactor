@@ -784,7 +784,7 @@ def test_every_way_an_edge_and_a_1_can_be_confused():
     last 1s are read as lines or letters."""
     missed = []
     for number in ("123-45-6781", "123-45-6711", "113-45-6789", "223-45-6789", "11-3456711", "12-3456781",
-                   "111-867-5311", "555-867-5301"):
+                   "111-867-5311", "555-867-5301", "123 45 6781"):
         head, tail = len(number) - len(number.lstrip("1")), len(number) - len(number.rstrip("1"))
         middle = number[head:len(number) - tail]
         starts = {edge + one * head for edge in ("", "|", "||", "l") for one in ("1", "|", "l", "I")}
@@ -795,7 +795,7 @@ def test_every_way_an_edge_and_a_1_can_be_confused():
                 words = lay(f"It is {printed} here")
                 for w in words:
                     w.conf, w.ocr = 90, True
-                if not any(printed[len(a):len(printed) - len(b)] in f.text
+                if not any(middle in f.text
                            for f in redactor.detect(words, redactor.Profile([ME], []))):
                     missed.append(printed)
     assert not missed, (len(missed), missed[:40])

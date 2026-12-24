@@ -581,7 +581,8 @@ def detect(words: list[Word], profile: Profile, **how) -> list[Finding]:
     "123-45-6789|", "123-45-678|". Nobody can tell which it was, so words with such a mark are
     read both ways, and hidden if either way is private.
     """
-    marks = [(bool(LEFT_EDGE.search(w.text)), bool(RIGHT_EDGE.search(w.text))) for w in words if w.ocr]
+    lefts = [w for w in words if w.ocr and LEFT_EDGE.search(w.text)]
+    rights = [w for w in words if w.ocr and RIGHT_EDGE.search(w.text)]
 
     def read(left: int | None, right: int | None) -> list[Word]:
         """The words with that many 1s for the marks at each end. None leaves them as they are."""
@@ -595,10 +596,12 @@ def detect(words: list[Word], profile: Profile, **how) -> list[Finding]:
             out.append(w if text == w.text else replace(w, text=text))
         return out
 
-    if not any(a or b for a, b in marks):
+    if not lefts and not rights:
         return find_private(words, profile, **how)
     ones = (0, None, 1, 2, 3)
-    ways = [(a, b) for a in ones for b in ones] if any(a and b for a, b in marks) else [(a, a) for a in ones]
+    # Do the two ends of one number have marks? It can be several words: "|23 45 6789|".
+    both = any(abs(a.y0 - b.y0) < a.h and -1 < b.x0 - a.x0 < 12 * a.h for a in lefts for b in rights)
+    ways = [(a, b) for a in ones for b in ones] if both else [(a, a) for a in ones]
     out = find_private(read(*ways[0]), profile, **how)
     for left, right in ways[1:]:
         for f in find_private(read(left, right), profile, **how):
