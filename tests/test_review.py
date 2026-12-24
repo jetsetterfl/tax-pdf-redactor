@@ -729,7 +729,8 @@ def test_ssn_written_like_a_zip_code_whatever_stays_visible(keep):
 @pytest.mark.parametrize("line,value", [
     # the line is a 1
     *[(f"It is {v} here", v) for v in ("123-45-678|", "|23-45-6789", "12-345678|", "|2-3456789", "555-867-530|",
-                                       "|23-45-6789|", "|123-45-678|", "123-45-678||")],
+                                       "|23-45-6789|", "|123-45-678|", "123-45-678||",
+                                       "123-45-67ll", "123-45-67||", "ll3-45-6789", "|123-45-67ll", "555-867-53ll")],
     # the line is the edge of a box
     *[(f"It is {v} here", v) for v in ("123-45-6789|", "|123-45-6789", "|123-45-6789|", "123-45-6789||", "123-45-6789l",
                                        "12-3456789|", "555-867-5309|", "|P01234567", "me@example.com|", "|Okonkwo")],
@@ -740,7 +741,7 @@ def test_line_of_the_form_beside_a_number(line, value):
     for w in words:
         w.conf, w.ocr = 90, True
     found = redactor.detect(words, redactor.Profile([ME], []))
-    assert any(value.strip("|l") in f.text for f in found)
+    assert any(redactor.norm(value).strip("l") in redactor.norm(f.text) for f in found)
 
 
 @pytest.mark.parametrize("dpi", [150, 200, 300])
@@ -768,3 +769,11 @@ def test_scan_of_numbers_in_tight_boxes(tmp_path, dpi, font, gap, width):
     shares = {value: dark(res, at) for value, at in places}
     assert all(share > 0.5 for value, share in shares.items() if value != "85,250.00"), shares
     assert shares["85,250.00"] < 0.5
+
+
+def test_listed_street_whose_1_was_read_as_a_letter():
+    words = lay("Lives at l2 Oakhollow today")
+    for w in words:
+        w.conf, w.ocr = 90, True
+    found = redactor.detect(words, redactor.Profile([ME], ["12 Oakhollow"]))
+    assert "l2 Oakhollow" in " ".join(f.text for f in found) or "2 Oakhollow" in " ".join(f.text for f in found)

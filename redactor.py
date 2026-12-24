@@ -581,20 +581,28 @@ def detect(words: list[Word], profile: Profile, **how) -> list[Finding]:
     "123-45-6789|", "123-45-678|". Nobody can tell which it was, so words with such a mark are
     read both ways, and hidden if either way is private.
     """
-    def without(left: bool, right: bool) -> list[Word]:
+    lefts, rights = (any(w.ocr and edge.search(w.text) for w in words) for edge in (LEFT_EDGE, RIGHT_EDGE))
+
+    def read(left: str | None, right: str | None) -> list[Word]:
+        """The words with marks at either end replaced. None leaves them as they are."""
         out = []
         for w in words:
             text = w.text
-            if w.ocr:
-                text = LEFT_EDGE.sub("" if left else "|", text)  # two lines are never two 1s
-                text = RIGHT_EDGE.sub("" if right else "|", text)
+            if w.ocr and left is not None:
+                text = LEFT_EDGE.sub(left, text)
+            if w.ocr and right is not None:
+                text = RIGHT_EDGE.sub(right, text)
             out.append(w if text == w.text else replace(w, text=text))
         return out
 
-    out = find_private(without(True, True), profile, **how)
-    lefts, rights = (any(w.ocr and edge.search(w.text) for w in words) for edge in (LEFT_EDGE, RIGHT_EDGE))
-    for left, right in [(False, True)] * lefts + [(True, False)] * rights + [(False, False)] * (lefts and rights):
-        for f in find_private(without(left, right), profile, **how):
+    out = find_private(read("", "") if lefts or rights else words, profile, **how)
+    ways = []
+    if lefts or rights:
+        ways += [(None, None), ("|", "|")]  # as printed, and "||" as an edge beside one 1
+    if lefts and rights:
+        ways += [("", None), (None, "")]
+    for left, right in ways:
+        for f in find_private(read(left, right), profile, **how):
             same = [g for g in out if any(a.intersects(b) for a in f.rects for b in g.rects)]
             for g in same:
                 g.also.add(f.value)
@@ -940,8 +948,15 @@ def readable(words: list[Word]) -> int:
 
 
 def covered(w: Word, rects: list[pymupdf.Rect], share: float = 0.25) -> bool:
-    area = max(w.rect.get_area(), 0.01)
-    return any((w.rect & r).get_area() / area > share for r in rects if w.rect.intersects(r))
+    """Is more than this share of the word inside one of the areas? (Plain numbers, because
+    this runs millions of times and Rect objects are slow.)"""
+    x0, y0, x1, y1 = w.x0, w.y0, w.x1, w.y1
+    enough = share * (x1 - x0) * (y1 - y0)
+    for r in rects:
+        a, b = min(x1, r.x1) - max(x0, r.x0), min(y1, r.y1) - max(y0, r.y0)
+        if a > 0 and b > 0 and a * b > enough:
+            return True
+    return False
 
 
 @dataclass
@@ -955,13 +970,9 @@ class Reading:
         """The words, without those a turned picture "reads" in text that is clear the right way up."""
         if not any(w.ocr for w in self.words) or (self.back.a > 0 and abs(self.back.b) < 0.01):
             return self.words
-        clear = [w.rect for w in upright if w.conf >= 60 and len(norm(w.text)) > 1]
-        out = []
-        for w in self.words:
-            on_page = w.rect * self.back
-            if not any((on_page & c).get_area() > 0.3 * on_page.get_area() for c in clear if on_page.intersects(c)):
-                out.append(w)
-        return out
+        clear = [w for w in upright if w.conf >= 60 and len(norm(w.text)) > 1]
+        return [w for w in self.words
+                if not covered(Word(*(w.rect * self.back), w.text), clear, 0.3)]
 
 
 @dataclass
