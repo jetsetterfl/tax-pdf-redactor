@@ -694,7 +694,8 @@ def test_ssn_column_wins_over_a_kept_account_label_on_the_line():
 
 
 @pytest.mark.parametrize("labelled,elsewhere", [("|AB12345", "AB12345"), ("AB12345", "|AB12345"),
-                                                ("|5551234", "5551234"), ("5551234", "|5551234")])
+                                                ("|5551234", "5551234"), ("5551234", "|5551234"),
+                                                ("AB12345|", "AB12345"), ("5551234|", "5551234")])
 def test_line_beside_an_account_number_does_not_hide_it_from_the_other_pages(tmp_path, monkeypatch, labelled, elsewhere):
     doc = pymupdf.open()
     for t in ("Account number AB12345", "Moved from AB12345"):
@@ -722,3 +723,11 @@ def test_line_beside_an_account_number_does_not_hide_it_from_the_other_pages(tmp
 @pytest.mark.parametrize("keep", [set(), {"number"}, {"number", "zip4"}, {"zip4"}])
 def test_ssn_written_like_a_zip_code_whatever_stays_visible(keep):
     assert kinds("SSN 12345-6789", ssn="full", keep=keep)["12345-6789"] == ("ssn", "[SSN]")
+
+
+@pytest.mark.parametrize("value", ["123-45-678|", "|23-45-6789", "12-345678|", "|2-3456789", "555-867-530|"])
+def test_first_or_last_1_read_as_a_line(value):
+    words = lay(f"It is {value} here")
+    for w in words:
+        w.conf, w.ocr = 90, True
+    assert any(value in f.text for f in redactor.detect(words, redactor.Profile([], [])))

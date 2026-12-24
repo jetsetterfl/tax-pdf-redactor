@@ -120,16 +120,21 @@ DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212\u00ad", "-------")
 def clean(w: Word) -> str:
     """Word text for matching: plain dashes, and common OCR digit mix-ups undone."""
     t = w.text.translate(DASHES).replace("\u00a0", " ")
-    if w.ocr:  # a line of the form beside a code: "|AB12345". Before a digit it may be a 1.
-        t = re.sub(r"^[_|]+(?=[A-Za-z]+-?\d)|(?<=\w)[_|]+$", "", t)
+    if w.ocr:  # a line of the form beside a code: "|AB12345". Beside a digit it may be a 1.
+        t = re.sub(r"^[_|]+(?=[A-Za-z]+-?\d)", "", t)
     if w.ocr and len(t) >= 3 and sum(c.isdigit() for c in t) * 2 >= len(t):
         t = t.translate(OCR_DIGITS)
     return t
 
 
 def bare(value: str, printed: str) -> set[str]:
-    """A number, also without the 1 that a line of the form in front of it was taken for."""
-    return {value, value[1:]} if printed[:1] in "|_" and value[:1] == "1" else {value}
+    """A number, also without the 1 that a line of the form before or after it was taken for."""
+    out = {value}
+    if printed[:1] == "|" and value[:1] == "1":
+        out.add(value[1:])
+    if printed[-1:] == "|" and value[-1:] == "1":
+        out |= {v[:-1] for v in out}
+    return out
 
 
 class Row:
