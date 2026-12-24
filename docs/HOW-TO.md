@@ -181,6 +181,8 @@ digits of SSNs, and labels you typed. Keep it private too.
 - **Handwriting,** stamps, and very faint or blurry scans
 - **Names that appear only in letters or statements,** away from a form's name boxes
 - **Signatures** with no printed "signature" label nearby
+- **Names that are also everyday words,** such as Will, Grant or An, when printed in small
+  letters away from the rest of the name
 - **Unusual street names** with no "St" or "Ave", away from an address box
 
 For any of these, add the text to the list or drag a box over it.

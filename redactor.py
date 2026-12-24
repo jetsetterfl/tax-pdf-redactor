@@ -120,9 +120,16 @@ DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212\u00ad", "-------")
 def clean(w: Word) -> str:
     """Word text for matching: plain dashes, and common OCR digit mix-ups undone."""
     t = w.text.translate(DASHES).replace("\u00a0", " ")
+    if w.ocr:  # a line of the form beside a code: "|AB12345". Before a digit it may be a 1.
+        t = re.sub(r"^[_|]+(?=[A-Za-z]+-?\d)|(?<=\w)[_|]+$", "", t)
     if w.ocr and len(t) >= 3 and sum(c.isdigit() for c in t) * 2 >= len(t):
         t = t.translate(OCR_DIGITS)
     return t
+
+
+def bare(value: str, printed: str) -> set[str]:
+    """A number, also without the 1 that a line of the form in front of it was taken for."""
+    return {value, value[1:]} if printed[:1] in "|_" and value[:1] == "1" else {value}
 
 
 class Row:
@@ -635,6 +642,8 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
                 kept = kept or (max(near, key=near.get) if near else None)
             if kept:  # only labels of a kind that was chosen to stay visible
                 return kept
+        elif "account" not in keep and labelled(r, idx, ACCOUNT_CONTEXT, False):
+            return "account"
         return "number"
 
     def split(text: str) -> list[str]:
@@ -667,7 +676,7 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
         for s, kind in (seeds or {}).items():
             if len(s) < 8:  # short: only as a whole word, so the amount 5,550,199 is not account 5550199
                 for idx, tok in (*row.tokens(), *row.grouped()):
-                    if "," not in tok and not re.search(r"\d\.\d\d?$", tok) and norm(tok).translate(FOLD) == s:
+                    if "," not in tok and not re.search(r"\d\.\d\d?$", tok) and s in bare(norm(tok).translate(FOLD), row.words[idx[0]].text):
                         add(kind, r, idx, s)
                 continue
             for m in re.finditer(re.escape(s), row.norm):
@@ -692,9 +701,8 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
                 sort = number_kind(r, idx, m[0]) if kind in {"number", "zip4", "ssn"} else kind
                 if kind == "ssn" and (sort != "account" or "account" in keep):
                     sort = "ssn"
-                elif kind == "zip4":  # the ZIP label shows five digits, so any other number needs its own
-                    other = "account" if sort == "account" else "number"
-                    sort = "zip4" if sort == "number" or other in keep else other
+                elif kind == "zip4" and (sort == "number" or sort in keep):
+                    sort = "zip4"  # not labelled as anything else
                 add(sort, r, idx, m[0])
         for idx, tok in row.tokens():
             if len(idx) >= 7:  # one digit per box
@@ -1626,8 +1634,9 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
         for f in findings:
             least = 5 if f.kind in {"account", "pin", "id"} else 8
             if f.kind in rank and least <= len(f.value) <= 34:
-                if rank.index(f.kind) >= rank.index(seeds.get(f.value, "number")):
-                    seeds[f.value] = f.kind
+                for value in bare(f.value, f.text):
+                    if len(value) >= least and rank.index(f.kind) >= rank.index(seeds.get(value, "number")):
+                        seeds[value] = f.kind
 
     with ThreadPoolExecutor(max_workers=workers()) as pool:
         # Learn every number in the file first, so page 1 benefits from page 9.

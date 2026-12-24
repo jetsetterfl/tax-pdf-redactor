@@ -691,3 +691,34 @@ def test_ssn_column_wins_over_a_kept_account_label_on_the_line():
     assert found["222334444"][0] == "ssn"
     found = kinds("| | | Social security number", "", "", "", "account | | 222334444", keep={"account"})
     assert found["222334444"][0] == "ssn"
+
+
+@pytest.mark.parametrize("labelled,elsewhere", [("|AB12345", "AB12345"), ("AB12345", "|AB12345"),
+                                                ("|5551234", "5551234"), ("5551234", "|5551234")])
+def test_line_beside_an_account_number_does_not_hide_it_from_the_other_pages(tmp_path, monkeypatch, labelled, elsewhere):
+    doc = pymupdf.open()
+    for t in ("Account number AB12345", "Moved from AB12345"):
+        p = doc.new_page()
+        filler(p)
+        p.insert_text((40, 200), t.replace("AB12345", labelled.strip("|")), fontsize=12)
+    real, wanted = redactor.ocr, labelled.strip("|")
+
+    def with_line(*a):  # OCR that sees the box's edge as "|"
+        words = real(*a)
+        first = any(w.text == "Account" for w in words)
+        for w in words:
+            if norm(w.text) == norm(wanted):
+                w.text = labelled if first else elsewhere
+        return words
+    norm = redactor.norm
+    monkeypatch.setattr(redactor, "ocr", with_line)
+    monkeypatch.setattr(redactor.Document, "native_words", lambda self, n: [])
+    monkeypatch.setattr(redactor.Document, "other_views", lambda self, n, rects=(): [])
+    res = result(doc, tmp_path)
+    out = pymupdf.open(stream=res.data)
+    assert [i.page for i in res.items if i.kind == "account"] == [1, 2] and wanted not in "".join(p.get_text() for p in out)
+
+
+@pytest.mark.parametrize("keep", [set(), {"number"}, {"number", "zip4"}, {"zip4"}])
+def test_ssn_written_like_a_zip_code_whatever_stays_visible(keep):
+    assert kinds("SSN 12345-6789", ssn="full", keep=keep)["12345-6789"] == ("ssn", "[SSN]")
