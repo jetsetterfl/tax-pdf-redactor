@@ -120,8 +120,6 @@ DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212\u00ad", "-------")
 def clean(w: Word) -> str:
     """Word text for matching: plain dashes, and common OCR digit mix-ups undone."""
     t = w.text.translate(DASHES).replace("\u00a0", " ")
-    if w.ocr:  # a line of the form read as part of the word: "B_Corporation's", "|Name"
-        t = re.sub(r"^(?:[A-Za-z]\d?)?[_|]+(?=[A-Za-z]{2})", lambda m: re.sub(r"[_|]", " ", m[0]), t)
     if w.ocr and len(t) >= 3 and sum(c.isdigit() for c in t) * 2 >= len(t):
         t = t.translate(OCR_DIGITS)
     return t
@@ -144,6 +142,8 @@ class Row:
                 self.text += gap
                 self.owner += [None] * len(gap)
             t = clean(w)
+            if w.ocr:  # a line of the form read as part of a label: "B_Corporation's", "|Name"
+                t = re.sub(r"^(?:[A-Za-z]\d?)?[_|]+(?=[A-Za-z]{2})", lambda m: re.sub(r"[_|]", " ", m[0]), t)
             self.text += t
             self.owner += [i] * len(t)
             self.norm_starts.add(len(self.norm))
@@ -172,7 +172,7 @@ class Row:
                 run.append((i, m[1]))
             else:
                 flush()
-                out.append(([i], clean(w).strip("|[](){}:;,.#*")))
+                out.append(([i], re.sub(r"[_|]", "", clean(w)).strip(" [](){}:;,.#*")))
         flush()
         return out
 
@@ -273,7 +273,7 @@ ACCOUNT_CONTEXT = re.compile(
 
 # A printed label, and what a value beside it or just below it looks like.
 ADJACENT: list[tuple[str, re.Pattern, re.Pattern]] = [
-    ("pin", re.compile(r"\bPINs?\b|Personal identification number"), re.compile(r"\d{5,6}")),
+    ("pin", re.compile(r"\bPINs?\b|Personal identification number", re.I), re.compile(r"\d{5,6}")),
     ("account", ACCOUNT_CONTEXT,
      re.compile(r"(?=(?:[^\d]*\d){5})[A-Z0-9-]+", re.I)),
     ("address", re.compile(r"\bApt\.? n\w\b", re.I),
@@ -310,6 +310,7 @@ def mask(name: str) -> str:
 MASKED = re.compile(r"[^\W_]{1,2}\*{3}")
 # Names that are also everyday words. In lower case they only count beside another listed name.
 COMMON_NAMES = set("""
+max van gay kit bee lot ace ash bay bud dot don fin jet lea mac rod sal sol val
 will mark grant may rose bill frank art dean chase page price young long brown white green black gray grey rich sue
 pat drew grace hope faith joy dawn eve june april august summer autumn field fields bank banks case cash church day
 gene guy jack john king knight lane law love major miles miller moore noble parks penny pope power rate ray reed
@@ -422,7 +423,7 @@ def name_hits(row: Row, people: list[Person]):
         # Scripts without capital letters, such as Chinese, count as capitalised.
         capital = any(c.isupper() for c in w.text) or not any(c.islower() for c in w.text)
         usable = {t: who for t, who in table.items()
-                  if (capital or (t not in COMMON_NAMES and len(t) > 3)) and t not in FUNCTION_WORDS}
+                  if (capital or t not in COMMON_NAMES) and t not in FUNCTION_WORDS}
         whole = norm(w.text)
         if whole in usable:
             return {whole: usable[whole]}
@@ -624,13 +625,16 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
         """What a nine-digit number is: the nearest label decides, so that a routing number
         below an SSN is not shown with its last four digits."""
         if len(re.sub(r"\D", "", text)) == 9:
+            kept = None
             for column in (False, True):
                 near = {kind: at for kind, context in (("account", ACCOUNT_CONTEXT), ("ssn", SSN_CONTEXT), ("ein", EIN_CONTEXT))
                         if (at := labelled(r, idx, context, column))}
-                # Where two labels fit, never pick a kind that was chosen to stay visible.
-                near = {kind: at for kind, at in near.items() if kind not in keep} or near
-                if near:
-                    return max(near, key=near.get)
+                hide = {kind: at for kind, at in near.items() if kind not in keep}
+                if hide:
+                    return max(hide, key=hide.get)
+                kept = kept or (max(near, key=near.get) if near else None)
+            if kept:  # only labels of a kind that was chosen to stay visible
+                return kept
         return "number"
 
     def split(text: str) -> list[str]:
@@ -686,8 +690,11 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
                     continue
                 # An account number can be written like a ZIP+4 or an SSN, which would show part of it.
                 sort = number_kind(r, idx, m[0]) if kind in {"number", "zip4", "ssn"} else kind
-                if kind in {"zip4", "ssn"} and (sort != "account" or "account" in keep):
-                    sort = kind
+                if kind == "ssn" and (sort != "account" or "account" in keep):
+                    sort = "ssn"
+                elif kind == "zip4":  # the ZIP label shows five digits, so any other number needs its own
+                    other = "account" if sort == "account" else "number"
+                    sort = "zip4" if sort == "number" or other in keep else other
                 add(sort, r, idx, m[0])
         for idx, tok in row.tokens():
             if len(idx) >= 7:  # one digit per box

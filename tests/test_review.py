@@ -659,3 +659,35 @@ def test_box_letter_or_line_stuck_to_a_label(label):
         w.conf, w.ocr = 90, True
     people, _ = redactor.find_people(redactor.make_rows(words))
     assert ("Business", "Juniper & Vale Holdings, LLC") in people
+
+
+@pytest.mark.parametrize("line", ["your pin 918273", "Personal Identification Number 918273", "PIN 918273"])
+def test_pin_labels_in_any_case(line):
+    assert "918273" in hidden(line, people=[])
+
+
+def test_ssn_written_like_a_zip_code_shows_nothing():
+    for line in ("SSN 12345-6789", "Social security number 12345-6789", "Employer identification number 12345-6789"):
+        assert "12345" not in kinds(line, ssn="full")["12345-6789"][1]
+
+
+@pytest.mark.parametrize("name,line", [("Dev Okonkwo", "payment to dev in May"), ("Bo Li", "sent by bo and li")])
+def test_short_names_in_small_letters(name, line):
+    assert set(hidden(line, people=[redactor.Person(name, "x")]).split()) == {norm for norm in line.split()
+                                                                            if norm in name.lower().split()}
+
+
+@pytest.mark.parametrize("value", ["|AB12345", "_AB12345", "A_BC12345"])
+def test_line_stuck_to_an_account_number(value):
+    words = lay(f"Account number {value}")
+    for w in words:
+        w.conf, w.ocr = 90, True
+    found = redactor.detect(words, redactor.Profile([], []))
+    assert any(f.kind == "account" and value in f.text for f in found)
+
+
+def test_ssn_column_wins_over_a_kept_account_label_on_the_line():
+    found = kinds("Social security number", "", "", "", "222334444 | account", keep={"account"})
+    assert found["222334444"][0] == "ssn"
+    found = kinds("| | | Social security number", "", "", "", "account | | 222334444", keep={"account"})
+    assert found["222334444"][0] == "ssn"
