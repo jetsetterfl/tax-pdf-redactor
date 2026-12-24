@@ -683,7 +683,7 @@ def test_line_stuck_to_an_account_number(value):
     for w in words:
         w.conf, w.ocr = 90, True
     found = redactor.detect(words, redactor.Profile([], []))
-    assert any(f.kind == "account" and value in f.text for f in found)
+    assert any(f.kind == "account" and value.strip("|_") in f.text for f in found)
 
 
 def test_ssn_column_wins_over_a_kept_account_label_on_the_line():
@@ -725,9 +725,44 @@ def test_ssn_written_like_a_zip_code_whatever_stays_visible(keep):
     assert kinds("SSN 12345-6789", ssn="full", keep=keep)["12345-6789"] == ("ssn", "[SSN]")
 
 
-@pytest.mark.parametrize("value", ["123-45-678|", "|23-45-6789", "12-345678|", "|2-3456789", "555-867-530|"])
-def test_first_or_last_1_read_as_a_line(value):
-    words = lay(f"It is {value} here")
+@pytest.mark.parametrize("line,value", [
+    # the line is a 1
+    *[(f"It is {v} here", v) for v in ("123-45-678|", "|23-45-6789", "12-345678|", "|2-3456789", "555-867-530|")],
+    # the line is the edge of a box
+    *[(f"It is {v} here", v) for v in ("123-45-6789|", "|123-45-6789", "|123-45-6789|", "123-45-6789||", "123-45-6789l",
+                                       "12-3456789|", "555-867-5309|", "|P01234567", "me@example.com|", "|Okonkwo")],
+    ("PIN 918273|", "918273|"), ("Date of birth 01/02/1980|", "01/02/1980|"), ("Account number |5551234", "|5551234"),
+])
+def test_line_of_the_form_beside_a_number(line, value):
+    words = lay(line)
     for w in words:
         w.conf, w.ocr = 90, True
-    assert any(value in f.text for f in redactor.detect(words, redactor.Profile([], [])))
+    found = redactor.detect(words, redactor.Profile([ME], []))
+    assert any(value.strip("|l") in f.text for f in found)
+
+
+@pytest.mark.parametrize("dpi", [150, 200, 300])
+@pytest.mark.parametrize("font,gap,width", [("helv", 0.3, 1.5), ("cour", 1, 0.5), ("helv", 2, 0.5)])
+def test_scan_of_numbers_in_tight_boxes(tmp_path, dpi, font, gap, width):
+    """Tesseract alone skips most of these."""
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    places = []
+    for k, (label, value) in enumerate([("SSN", "123-45-6781"), ("SSN", "222-33-4444"), ("EIN", "12-3456781"),
+                                        ("Phone", "555-867-5301"), ("Routing number", "021000021"),
+                                        ("Account number", "4417990821"), ("Employee's name", "Marisol Okonkwo"),
+                                        ("1 Wages", "85,250.00")]):
+        y = 200 + 40 * k
+        p.insert_text((40, y), label, fontsize=9)
+        p.insert_text((150, y), value, fontsize=10, fontname=font)
+        end = 150 + pymupdf.get_text_length(value, font, 10)
+        p.draw_rect(pymupdf.Rect(150 - gap, y - 10, end + gap, y + 4), width=width)
+        places.append((value, pymupdf.Rect(152, y - 7, end - 2, y - 1)))
+    scan = pymupdf.open()
+    q = scan.new_page()
+    q.insert_image(q.rect, pixmap=p.get_pixmap(dpi=dpi))
+    res = result(scan, tmp_path)
+    shares = {value: dark(res, at) for value, at in places}
+    assert all(share > 0.5 for value, share in shares.items() if value != "85,250.00"), shares
+    assert shares["85,250.00"] < 0.5

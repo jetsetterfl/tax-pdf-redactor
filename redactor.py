@@ -26,7 +26,7 @@ import tomllib
 import unicodedata
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -101,6 +101,7 @@ class Finding:
     text: str = ""
     value: str = ""    # digits and letters, for finding it again elsewhere
     by_hand: bool = False
+    also: set[str] = field(default_factory=set)  # its value read another way
 
 
 # ---------------------------------------------------------------- detection
@@ -120,21 +121,9 @@ DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212\u00ad", "-------")
 def clean(w: Word) -> str:
     """Word text for matching: plain dashes, and common OCR digit mix-ups undone."""
     t = w.text.translate(DASHES).replace("\u00a0", " ")
-    if w.ocr:  # a line of the form beside a code: "|AB12345". Beside a digit it may be a 1.
-        t = re.sub(r"^[_|]+(?=[A-Za-z]+-?\d)", "", t)
     if w.ocr and len(t) >= 3 and sum(c.isdigit() for c in t) * 2 >= len(t):
         t = t.translate(OCR_DIGITS)
     return t
-
-
-def bare(value: str, printed: str) -> set[str]:
-    """A number, also without the 1 that a line of the form before or after it was taken for."""
-    out = {value}
-    if printed[:1] == "|" and value[:1] == "1":
-        out.add(value[1:])
-    if printed[-1:] == "|" and value[-1:] == "1":
-        out |= {v[:-1] for v in out}
-    return out
 
 
 class Row:
@@ -581,9 +570,31 @@ def wrapped(rows: list[Row], text: list[str]):
                     yield found
 
 
-def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None = None,
-           keep: frozenset[str] | set[str] = frozenset(), ssn: str = "last4",
-           adjacent: bool = True) -> list[Finding]:
+EDGE = re.compile(r"^[|_!]+(?=\w)|(?<=\w)[|_!]+$|^[Il]+(?=\d)|(?<=\d)[Il]+$")
+
+
+def detect(words: list[Word], profile: Profile, **how) -> list[Finding]:
+    """Find everything to hide, see `find_private`.
+
+    In a scan, the edge of a box beside a number looks like a 1, and a 1 looks like an edge:
+    "123-45-6789|", "123-45-678|". Nobody can tell which it was, so words with such a mark are
+    read both ways, and hidden if either way is private.
+    """
+    plain = [replace(w, text=EDGE.sub("", w.text)) if w.ocr and EDGE.search(w.text) else w for w in words]
+    out = find_private(plain, profile, **how)
+    if any(a is not b for a, b in zip(plain, words)):
+        for f in find_private(words, profile, **how):
+            same = [g for g in out if any(a.intersects(b) for a in f.rects for b in g.rects)]
+            for g in same:
+                g.also.add(f.value)
+            if not all(any((a & b).get_area() > 0.9 * a.get_area() for g in same for b in g.rects) for a in f.rects):
+                out.append(f)
+    return out
+
+
+def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None = None,
+                 keep: frozenset[str] | set[str] = frozenset(), ssn: str = "last4",
+                 adjacent: bool = True) -> list[Finding]:
     """Find everything to hide. `seeds` maps long numbers found elsewhere to their kind.
 
     `adjacent=False` skips rules that rely on a printed label nearby; it is used
@@ -681,7 +692,7 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
         for s, kind in (seeds or {}).items():
             if len(s) < 8:  # short: only as a whole word, so the amount 5,550,199 is not account 5550199
                 for idx, tok in (*row.tokens(), *row.grouped()):
-                    if "," not in tok and not re.search(r"\d\.\d\d?$", tok) and s in bare(norm(tok).translate(FOLD), row.words[idx[0]].text):
+                    if "," not in tok and not re.search(r"\d\.\d\d?$", tok) and norm(tok).translate(FOLD) == s:
                         add(kind, r, idx, s)
                 continue
             for m in re.finditer(re.escape(s), row.norm):
@@ -890,6 +901,28 @@ def _ocr(png: bytes, dpi: float) -> list[Word]:
     return words
 
 
+def without_lines(gray: bytes, width: int, height: int, dpi: float) -> bytes:
+    """The picture with the lines of the form painted white. Tesseract often skips whatever is
+    printed in a tight box. Strokes of large letters go too, so this only adds to the plain reading."""
+    dark = gray.translate(bytes(v < 200 for v in range(256)))
+    out = bytearray(gray)
+    across = re.compile(b"\x01{%d,}" % round(18 / 72 * dpi))
+    down = re.compile(b"\x01{%d,}" % round(10.5 / 72 * dpi))
+    for y in range(height):
+        for m in across.finditer(dark, y * width, (y + 1) * width):
+            out[m.start():m.end()] = b"\xff" * (m.end() - m.start())
+    for x in range(width):
+        for m in down.finditer(dark[x::width]):
+            out[x + m.start() * width:x + (m.end() - 1) * width + 1:width] = b"\xff" * (m.end() - m.start())
+    return bytes(out)
+
+
+def add_boxed(words: list[Word], boxed: list[Word]) -> list[Word]:
+    """The plain reading, plus words that were only read once the lines were gone."""
+    known = [w.rect for w in words if norm(w.text)]
+    return words + [w for w in boxed if norm(w.text) and w.conf >= 30 and not covered(w, known)]
+
+
 def readable(words: list[Word]) -> int:
     """Count real words. Upside-down text also yields "words", but with low confidence."""
     return sum(w.conf >= 80 and bool(re.fullmatch(r"[A-Za-z]{4,}[.,:]?", w.text)) for w in words)
@@ -1002,6 +1035,11 @@ class Document:
 
     def png(self, n: int, rects: list[pymupdf.Rect] = ()) -> tuple[bytes, float]:
         return self.render(n, OCR_DPI, rects).tobytes("png"), self.dpi(n, OCR_DPI)
+
+    def png_without_lines(self, n: int, rects: list[pymupdf.Rect] = ()) -> tuple[bytes, float]:
+        pix = self.render(n, OCR_DPI, rects)
+        plain = without_lines(pix.samples, pix.width, pix.height, self.dpi(n, OCR_DPI))
+        return pymupdf.Pixmap(pymupdf.csGRAY, pix.width, pix.height, plain, False).tobytes("png"), self.dpi(n, OCR_DPI)
 
     def other_views(self, n: int, rects: list[pymupdf.Rect] = ()) -> list[tuple[bytes, float, pymupdf.Matrix]]:
         """Pictures of the page for text the plain one misses: pale, sideways or upside down."""
@@ -1561,6 +1599,9 @@ def read_document(data: bytes, password: str = "", log=print) -> tuple[Document,
     with ThreadPoolExecutor(max_workers=workers()) as pool:
         first = list(in_turn(pool, lambda v: ocr(*v), (src.png(n) for n in range(count))))
         pages = [src.read_page(n, words) for n, words in enumerate(first)]
+        for p, boxed in zip(pages, in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n) for n in range(count)))):
+            p.ocr = add_boxed(p.ocr, boxed)
+            p.others.append(Reading(boxed, pymupdf.Matrix(1, 1)))
         busy = [n for n, p in enumerate(pages) if p.pictures]
         if busy:
             log(f"  looking closer at {len(busy)} page(s) with pictures...")
@@ -1639,7 +1680,7 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
         for f in findings:
             least = 5 if f.kind in {"account", "pin", "id"} else 8
             if f.kind in rank and least <= len(f.value) <= 34:
-                for value in bare(f.value, f.text):
+                for value in {f.value} | f.also:
                     if len(value) >= least and rank.index(f.kind) >= rank.index(seeds.get(value, "number")):
                         seeds[value] = f.kind
 
@@ -1656,10 +1697,12 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
             log(f"  checking {len(todo)} redacted page(s)...")
             again = in_turn(pool, lambda v: ocr(*v), (src.png(n, pages[n].rects) for n in todo))
             closer = in_turn(pool, read_views, (src.other_views(n, pages[n].rects) if pages[n].pictures else [] for n in todo))
+            boxes_read = in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n, pages[n].rects) for n in todo))
             dirty = []
-            for n, words, views in zip(todo, again, closer):
+            for n, words, boxed, views in zip(todo, again, boxes_read, closer):
+                words = add_boxed(words, boxed)
                 pages[n].visible = words
-                new = look(words, adjacent=False) + look(pages[n].kept(), adjacent=False)
+                new = look(words, adjacent=False) + look(pages[n].kept(), adjacent=False) + look(boxed, adjacent=False)
                 for reading in views:
                     new += turned(look(reading.beyond(words), adjacent=False), reading)
                 if new:

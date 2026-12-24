@@ -24,7 +24,7 @@ it needs, and `uv.lock` fixes its version.
 
 | Step | Where | What it does |
 |---|---|---|
-| Read | `read_document` | Turns form fields and comments into page content, then collects words from the PDF's text and from OCR of the page picture. Turns sideways pages upright. Pages with pictures are also read turned each way and with pale text darkened |
+| Read | `read_document` | Turns form fields and comments into page content, then collects words from the PDF's text and from OCR of the page picture. Turns sideways pages upright. Every page is read a second time with the lines of the form erased (`without_lines`), because Tesseract skips most text in tight boxes. Pages with pictures are also read turned each way and with pale text darkened |
 | Draft | `make_draft` | Uses the labels printed on the forms to work out who and what the return is about |
 | Review | `ui.html`, or a `.private.toml` file | A person corrects the list |
 | Detect | `detect` | Finds what to hide, as rectangles on the page |
