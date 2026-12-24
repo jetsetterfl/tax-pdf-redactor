@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tax PDF Redactor</title>
+<style nonce="{{nonce}}">
+:root{
+  --desk:#dfe5ea; --sheet:#fff; --ink:#1b2733; --soft:#526272; --line:#b9c4ce;
+  --pen:#1747a6; --bar:#000; --mark:#ffe14d; --bad:#a3171d;
+  font-family:"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif; font-size:16px; line-height:1.5; color:var(--ink);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--desk)}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
+h1,h2,h3{line-height:1.2;margin:0;text-wrap:balance}
+h1{font-size:1.9rem;font-weight:600;letter-spacing:-.01em}
+h2{font-size:1.2rem;font-weight:600}
+p{margin:.35rem 0;max-width:66ch}
+.soft{color:var(--soft)}
+header{display:flex;flex-wrap:wrap;gap:.4rem 1.5rem;align-items:center;padding:.9rem clamp(1rem,4vw,2.5rem)}
+.logo{background:var(--bar);color:#fff;padding:.1rem .7rem .1rem .35rem;font-weight:600}
+header .soft{margin:0;font-size:.92rem}
+header button{margin-left:auto}
+main{padding:0 clamp(1rem,4vw,2.5rem) 4rem}
+.sheet{background:var(--sheet);max-width:60rem;padding:clamp(1.2rem,4vw,2.6rem)}
+.go{background:var(--pen);color:#fff;border:0;border-radius:4px;padding:.65rem 1.3rem;font-weight:600;cursor:pointer}
+.go:hover{background:#0f3580}
+.go:disabled{background:#7b8794;cursor:default}
+.quiet{background:none;border:0;color:var(--pen);padding:.35rem .2rem;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.quiet:hover{text-decoration-thickness:2px}
+input[type=text],input[type=password]{width:100%;border:1px solid #7f8d9b;border-radius:3px;padding:.45rem .6rem;background:#fff}
+.error{color:var(--bad);font-weight:600}
+
+#drop{border:2px dashed #7f8d9b;margin-top:1.6rem;padding:clamp(2rem,7vw,4.5rem) 1.5rem;text-align:center}
+#drop.over{border-color:var(--pen);background:#edf2fb}
+#drop p{margin:.8rem auto 0}
+#lock{max-width:24rem;margin-top:1.4rem}
+#lock .go{margin-top:.8rem}
+
+#work{display:flex;gap:1rem;align-items:center;margin-top:1.4rem}
+.sweep{width:9rem;height:1.3rem;background:linear-gradient(var(--bar),var(--bar)) no-repeat #dfe5ea;animation:sweep 1.8s ease-in-out infinite}
+@keyframes sweep{0%{background-size:0 100%}70%,100%{background-size:100% 100%}}
+@media (prefers-reduced-motion:reduce){.sweep{animation:none;background-size:60% 100%}}
+
+section.part{margin-top:2.4rem}
+.rows{list-style:none;margin:.8rem 0 0;padding:0}
+.rows li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,13rem) 9.5rem 4.6rem;gap:.8rem;align-items:center;padding:.4rem 0}
+.rows.plain li{grid-template-columns:minmax(0,1fr) auto}
+.rows.orgs li{grid-template-columns:minmax(0,1fr) auto}
+.colhead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,13rem) 9.5rem 4.6rem;gap:.8rem;color:var(--soft);font-size:.92rem;margin-top:.8rem}
+input.bar:read-only{cursor:default}
+input.bar{background:var(--bar);color:#fff;border-color:var(--bar);border-radius:0;font-weight:500}
+.unused input:first-child{background:var(--mark)}
+.unused::after{content:"Not found in the document. Check the spelling.";grid-column:1/-1;font-size:.9rem}
+.look{background:var(--mark);padding:.7rem 1rem;margin:1.2rem 0;max-width:none}
+.checks{columns:17rem;margin-top:.6rem}
+.checks label{display:block;padding:.2rem 0 .2rem 1.55rem;text-indent:-1.55rem;break-inside:avoid}
+input[type=checkbox],input[type=radio]{accent-color:var(--pen);width:1.05rem;height:1.05rem;vertical-align:-.15rem;margin-right:.45rem}
+.actions{display:flex;flex-wrap:wrap;gap:.6rem 1.4rem;align-items:center;margin-top:2.2rem}
+
+#result{display:grid;grid-template-columns:minmax(0,1fr) minmax(20rem,27rem);gap:2rem;align-items:start}
+#side{background:var(--sheet);padding:1.5rem;position:sticky;top:1rem;max-height:calc(100vh - 2rem);overflow:auto}
+#side .actions{margin-top:1rem}
+#side section{margin-top:1.8rem}
+#saved{overflow-wrap:anywhere}
+#ask{list-style:none;padding:0;margin:.6rem 0 0}
+#ask li{border-left:.6rem solid var(--mark);padding:.1rem 0 .1rem .8rem;margin-bottom:.8rem}
+table{border-collapse:collapse;width:100%;margin-top:.5rem;font-size:.95rem}
+th{text-align:left;padding:0;border-bottom:2px solid var(--ink)}
+th button{background:none;border:0;padding:.35rem .3rem .35rem 0;font-weight:600;cursor:pointer}
+th[aria-sort=ascending] button::after{content:" \25B2";font-size:.7em}
+th[aria-sort=descending] button::after{content:" \25BC";font-size:.7em}
+td{padding:.35rem .5rem .35rem 0;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+td .tag{background:var(--bar);color:#fff;padding:0 .4rem}
+td .quiet,#ask .quiet{padding:0}
+.page{margin:0 0 2rem;scroll-margin-top:1rem}
+.page figcaption{margin-bottom:.4rem;font-weight:600}
+.canvas{position:relative;background:#fff;touch-action:pan-y;cursor:crosshair;user-select:none}
+.canvas img{display:block;width:100%;height:auto;pointer-events:none}
+.box{position:absolute;background:rgba(255,225,77,.55);border:2px solid var(--ink)}
+.box button{position:absolute;top:50%;left:100%;transform:translateY(-50%);padding:0;background:var(--ink);color:#fff;border:0;min-width:24px;height:24px;line-height:1;cursor:pointer}
+@media (max-width:900px){
+  #result{grid-template-columns:minmax(0,1fr)}
+  #side{position:static;max-height:none;order:-1}
+}
+@media (max-width:600px){
+  .rows li{grid-template-columns:minmax(0,1fr) auto}
+  .rows.people li>input{grid-column:1/-1}
+  .rows.people li{margin-bottom:.7rem}
+  .colhead{display:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">Tax PDF Redactor</span>
+  <p class="soft">Runs on this computer only. Nothing is uploaded.</p>
+  <button class="quiet" id="restart" hidden>Choose another PDF</button>
+</header>
+<main>
+  <div class="sheet" id="choose">
+    <h1>Choose a tax return to redact</h1>
+    <p>Tax PDF Redactor finds the names, numbers and addresses in it. You check the list before anything is blacked out. Your original file is never changed.</p>
+    <div id="drop">
+      <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+      <button class="go" id="pick">Choose PDF</button>
+      <p class="soft">or drop it here, and choose where to save it later</p>
+    </div>
+    <form id="lock" hidden>
+      <label for="password">This PDF is locked. Enter its password.</label>
+      <input type="password" id="password" autocomplete="off">
+      <button class="go">Open PDF</button>
+    </form>
+  </div>
+
+  <div class="sheet" id="list" hidden>
+    <h1>Check what will be hidden</h1>
+    <p id="found"></p>
+    <p class="look" id="warn" hidden></p>
+    <section class="part">
+      <h2>People</h2>
+      <p class="soft">Is everyone here, spelled as printed? First and last names are also hidden on their own. Untick "First letters" to show a label instead, such as Child A.</p>
+      <div class="colhead"><span>Name on the return</span><span>Shown instead</span><span></span><span></span></div>
+      <ul class="rows people" id="people"></ul>
+      <button class="quiet" id="addPerson">Add a person</button>
+    </section>
+    <section class="part">
+      <h2>Businesses and trusts</h2>
+      <p class="soft">The business a return or K-1 is about. Hidden wherever the name is printed. Remove one to leave it visible.</p>
+      <ul class="rows people" id="businesses"></ul>
+      <button class="quiet" id="addBusiness">Add a business</button>
+    </section>
+    <section class="part">
+      <h2>Other text to hide</h2>
+      <p class="soft">Streets found on the return. Add anything else, such as a username or an account nickname.</p>
+      <ul class="rows plain" id="texts"></ul>
+      <button class="quiet" id="addText">Add text</button>
+    </section>
+    <section class="part" id="orgPart">
+      <h2>Employers, payers and firms</h2>
+      <p class="soft">These help with a review, so they stay visible unless you tick them.</p>
+      <ul class="rows orgs" id="orgs"></ul>
+    </section>
+    <section class="part">
+      <h2>Hidden automatically</h2>
+      <p class="soft">Untick a kind to leave it visible.</p>
+      <div class="checks" id="kinds"></div>
+      <p id="numbers" class="soft"></p>
+      <p>
+        <label><input type="radio" name="ssn" value="last4" checked>Show SSNs as XXX-XX-1234</label><br>
+        <label><input type="radio" name="ssn" value="full">Hide every SSN digit</label>
+      </p>
+    </section>
+    <div class="actions"><button class="go" id="redact">Redact this PDF</button>
+      <button class="quiet" id="toResult" hidden>Back to the result</button></div>
+  </div>
+
+  <div id="result" hidden>
+    <div id="pages"></div>
+    <aside id="side">
+      <h1>Look through every page</h1>
+      <p>If something is still showing, drag a box over it and redact again. Or edit the list to hide it everywhere.</p>
+      <div class="actions">
+        <button class="go" id="save">Save redacted PDF</button>
+        <button class="go" id="again" hidden>Redact again</button>
+        <button class="quiet" id="edit">Edit the list</button>
+      </div>
+      <p id="saved" role="status"></p>
+      <section id="askPart"><h2>Needs your eyes</h2><ul id="ask"></ul></section>
+      <section>
+        <h2 id="count"></h2>
+        <table>
+          <thead><tr>
+            <th scope="col" data-key="page"><button>Page</button></th>
+            <th scope="col" data-key="kind"><button>What was hidden</button></th>
+            <th scope="col" data-key="label"><button>Shown as</button></th>
+          </tr></thead>
+          <tbody id="report"></tbody>
+        </table>
+        <button class="quiet" id="saveReport">Save this report</button>
+      </section>
+    </aside>
+  </div>
+  <div id="work" hidden role="status"><div class="sweep"></div><span id="working"></span></div>
+  <p class="error" id="error" role="alert"></p>
+</main>
+<script nonce="{{nonce}}">
+"use strict";
+const $ = id => document.getElementById(id);
+const token = location.hash.slice(1) || sessionStorage.getItem("tax-pdf-redactor") || "";
+sessionStorage.setItem("tax-pdf-redactor", token);
+history.replaceState(null, "", "/");
+
+let state = {}, view = "choose", boxes = {}, sort = {key: "page", dir: 1}, urls = [];
+
+const call = (path, options = {}) => fetch(path, {...options, headers: {...options.headers, "X-Redactor-Key": token}});
+// Says which document this window is showing, so it can never act on one opened elsewhere
+let showing = "";
+const mine = () => ({"X-Doc": showing});
+
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+}
+function show(next) {
+  view = next;
+  for (const v of ["choose", "list", "result"]) $(v).hidden = v !== next;
+  $("restart").hidden = next === "choose";
+  scrollTo(0, 0);
+}
+function fail(text) { $("error").textContent = text ? text[0].toUpperCase() + text.slice(1) + "." : ""; }
+
+async function wait() {
+  for (;;) {
+    let r;
+    try { r = await call("/api/state"); } catch { fail("Tax PDF Redactor was closed. Start it again to continue"); break; }
+    if (r.status === 403) { fail("this window has expired. Open Tax PDF Redactor again from the terminal or its icon"); break; }
+    state = await r.json();
+    $("working").textContent = state.message;
+    $("work").hidden = !state.busy;
+    if (!state.busy) break;
+    await new Promise(ok => setTimeout(ok, 400));
+  }
+  $("work").hidden = true;
+  for (const b of document.querySelectorAll(".go")) b.disabled = false;
+}
+async function send(path, options) {
+  fail("");
+  for (const b of document.querySelectorAll(".go")) b.disabled = true;
+  $("work").hidden = false; $("working").textContent = "Starting";
+  let problem = "";
+  try {
+    const r = await call(path, {method: "POST", ...options});
+    if (!r.ok) problem = (await r.json().catch(() => ({}))).error || "the request was refused";
+  } catch { problem = "Tax PDF Redactor was closed. Start it again to continue"; }
+  await wait();
+  if (problem || state.error) { fail(problem || state.error); return false; }
+  return true;
+}
+
+// Choose
+async function opening(path, options) {
+  const ok = await send(path, options);
+  $("lock").hidden = !state.locked;
+  if (state.locked) { $("password").value = ""; $("password").focus(); }
+  if (ok && !state.cancelled) { showing = state.doc; boxes = {}; fillList(); show("list"); }
+}
+const open = file => file && opening("/api/open", {body: file, headers: {"X-Name": encodeURIComponent(file.name)}});
+// Use the computer's own file window, so the result can be saved beside the original
+$("pick").onclick = () => state.native ? opening("/api/pick", {body: ""}) : $("file").click();
+$("file").onchange = () => { const f = $("file").files[0]; open(f); $("file").value = ""; };
+$("lock").onsubmit = e => { e.preventDefault(); opening("/api/unlock", {body: "", headers: {"X-Password": encodeURIComponent($("password").value)}}); };
+const drop = $("drop");
+addEventListener("dragover", e => { e.preventDefault(); drop.classList.toggle("over", view === "choose"); });
+addEventListener("dragleave", () => drop.classList.remove("over"));
+addEventListener("drop", e => {
+  e.preventDefault(); drop.classList.remove("over");
+  if (view === "choose" && !$("pick").disabled && e.dataTransfer.files[0]) open(e.dataTransfer.files[0]);
+});
+$("restart").onclick = async () => {
+  if (!confirm("Close this return? Anything you have not saved will be cleared.")) return;
+  await call("/api/clear", {method: "POST", body: "", headers: mine()});
+  boxes = {}; fail(""); $("saved").textContent = ""; clearPages();
+  for (const id of ["people", "businesses", "texts", "orgs", "report", "ask"]) $(id).replaceChildren();
+  show("choose");
+};
+
+// List
+const field = (value, label, cls = "") => {
+  const i = el("input", {type: "text", value, className: cls, autocomplete: "off", spellcheck: false});
+  i.setAttribute("aria-label", label);
+  return i;
+};
+function remover(li) { return el("button", {className: "quiet", textContent: "Remove", onclick: () => li.remove()}); }
+// Same rules as the PDF: two letters of each name, or one if the name is very short
+const plain = t => t.replace(/[^\p{L}\p{N}]/gu, "");
+const short = t => plain(t).slice(0, plain(t).length > 3 ? 2 : 1) + "***";
+const LEGAL = /^(llc|l+lp|lp|inc|incorporated|corp|corporation|co|company|ltd|limited|pllc|pc|pa|the|of|and)$/i;
+const maskBusiness = name => name.split(/\s+/).filter(t => plain(t) && !LEGAL.test(plain(t))).slice(0, 2).map(short).join(" ");
+const mask = name => name.replaceAll(",", " ").split(/\s+/).filter(t => /[^\W\d_]{2}|[^\x00-\x7f]/.test(t) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(t))
+  .map(short).join(" ");
+function addPerson(name = "", label = "", letters = true, entity = false) {
+  const li = el("li"), printed = field(name, "Name on the return"), bar = field(label, "Shown instead", "bar");
+  const box = el("input", {type: "checkbox", checked: letters});
+  li.dataset.label = label;
+  const sync = () => { bar.readOnly = box.checked; bar.value = box.checked ? (entity ? maskBusiness : mask)(printed.value) : li.dataset.label; };
+  printed.oninput = sync; box.onchange = sync;
+  bar.oninput = () => { li.dataset.label = bar.value; };
+  li.append(printed, bar, el("label", {}, box, "First letters"), remover(li)); sync();
+  $(entity ? "businesses" : "people").append(li); return li;
+}
+function addText(value = "") {
+  const li = el("li");
+  li.append(field(value, "Text to hide"), remover(li));
+  $("texts").append(li); return li;
+}
+function plural(n, one, many = one + "s") { return `${n} ${n === 1 ? one : many}`; }
+function fillList() {
+  const d = state.draft;
+  for (const id of ["people", "businesses", "texts", "orgs", "kinds"]) $(id).replaceChildren();
+  d.people.forEach(p => addPerson(p.name, p.label, p.letters, p.entity));
+  d.streets.forEach(addText);
+  $("orgPart").hidden = !d.orgs.length;
+  d.orgs.forEach(o => {
+    const box = el("input", {type: "checkbox", value: o});
+    $("orgs").append(el("li", {}, el("span", {textContent: o}), el("label", {}, box, "Hide")));
+  });
+  for (const [k, name] of Object.entries(state.kinds))
+    $("kinds").append(el("label", {}, el("input", {type: "checkbox", value: k, checked: true}), name));
+  $("numbers").textContent = d.numbers.length ? "Found: " + d.numbers.join(", ") + "." : "";
+  $("found").textContent = `Read ${plural(d.pages, "page")} of ${state.name} and found ${plural(d.people.filter(p => !p.entity).length, "person", "people")}, ${plural(d.people.filter(p => p.entity).length, "business or trust", "businesses or trusts")} and ${plural(d.streets.length, "street address", "street addresses")}.`;
+  const warn = [d.warning && d.warning[0].toUpperCase() + d.warning.slice(1),
+    d.unread.length && `Page ${d.unread.join(", ")} could not be read and will be blacked out completely.`].filter(Boolean).join(" ");
+  $("warn").textContent = warn; $("warn").hidden = !warn;
+  $("toResult").hidden = true; listChanged = false;
+}
+$("addPerson").onclick = () => addPerson("", `Person ${$("people").children.length + 1}`).querySelector("input").focus();
+$("addBusiness").onclick = () => addPerson("", `Business ${$("businesses").children.length + 1}`, true, true).querySelector("input").focus();
+$("addText").onclick = () => addText().querySelector("input").focus();
+$("toResult").onclick = () => show("result");
+
+async function redact() {
+  const body = {
+    people: [...$("people").children, ...$("businesses").children].map(li => ({entity: li.parentNode.id === "businesses", name: li.querySelector("input").value, label: li.dataset.label,
+      letters: li.querySelector("[type=checkbox]").checked})),
+    literals: [...[...$("texts").querySelectorAll("input")].map(i => i.value),
+               ...[...$("orgs").querySelectorAll("input:checked")].map(i => i.value)],
+    keep: [...$("kinds").querySelectorAll("input:not(:checked)")].map(i => i.value),
+    ssn: document.querySelector("[name=ssn]:checked").value, boxes};
+  if (await send("/api/redact", {body: JSON.stringify(body), headers: mine()})) { await fillResult(); show("result"); }
+}
+$("redact").onclick = redact;
+$("again").onclick = redact;
+
+// Result
+function clearPages() { urls.forEach(URL.revokeObjectURL); urls = []; $("pages").replaceChildren(); }
+async function fillResult() {
+  const r = state.result;
+  listChanged = false;
+  clearPages(); $("saved").textContent = ""; $("again").hidden = true; $("toResult").hidden = false;
+  for (const li of [...$("people").children, ...$("businesses").children, ...$("texts").children])
+    li.classList.toggle("unused", r.unused.includes(li.querySelector("input").value.trim()));
+  const asks = [...r.questions];
+  if (r.unused.length) asks.unshift({page: null, text: `${plural(r.unused.length, "entry", "entries")} on your list ${r.unused.length === 1 ? "was" : "were"} not found: ${r.unused.join(", ")}. Check the spelling.`});
+  $("askPart").hidden = !asks.length;
+  $("ask").replaceChildren(...asks.map(q => {
+    const li = el("li");
+    if (q.page) li.append(pageLink(q.page, `Page ${q.page}`), " ");
+    li.append(q.text); return li;
+  }));
+  $("count").textContent = `${plural(r.items.length, "item")} hidden`;
+  sort = {key: "page", dir: 1}; fillReport();
+  for (let n = 0; n < r.sizes.length; n++) {
+    const url = URL.createObjectURL(await (await call(`/api/page/${n}`, {headers: mine()})).blob());
+    urls.push(url);
+    const canvas = el("div", {className: "canvas"}, el("img", {src: url, alt: `Redacted page ${n + 1}`, draggable: false}));
+    canvas.dataset.n = n;
+    marking(canvas, n);
+    $("pages").append(el("figure", {className: "page", id: `page-${n + 1}`}, el("figcaption", {textContent: `Page ${n + 1} of ${r.sizes.length}`}), canvas));
+  }
+}
+function pageLink(n, text) {
+  return el("button", {className: "quiet", textContent: text, onclick: () => $(`page-${n}`).scrollIntoView()});
+}
+function fillReport() {
+  const {key, dir} = sort;
+  const items = [...state.result.items].sort((a, b) => dir * (key === "page" ? a.page - b.page : a[key].localeCompare(b[key])));
+  $("report").replaceChildren(...items.map(i => el("tr", {}, el("td", {}, pageLink(i.page, String(i.page))),
+    el("td", {textContent: i.kind}), el("td", {}, el("span", {className: "tag", textContent: i.label})))));
+  for (const th of document.querySelectorAll("th"))
+    th.setAttribute("aria-sort", th.dataset.key === key ? (dir > 0 ? "ascending" : "descending") : "none");
+}
+for (const th of document.querySelectorAll("th"))
+  th.firstElementChild.onclick = () => {
+    const key = th.dataset.key;
+    sort = {key, dir: sort.key === key ? -sort.dir : 1};
+    fillReport();
+  };
+
+// Boxes drawn by hand, stored as fractions of the page
+function pending() {
+  $("again").hidden = false;
+  $("saved").textContent = "Your changes are not applied yet. Press Redact again.";
+}
+let listChanged = false;
+$("list").addEventListener("input", () => { listChanged = true; });
+$("list").addEventListener("click", e => { if (e.target.textContent === "Remove") listChanged = true; });
+$("toResult").addEventListener("click", () => { if (listChanged) pending(); });
+function drawBox(canvas, n, b, fresh) {
+  const e = el("div", {className: "box"});
+  const place = () => Object.assign(e.style, {left: b[0] * 100 + "%", top: b[1] * 100 + "%", width: (b[2] - b[0]) * 100 + "%", height: (b[3] - b[1]) * 100 + "%"});
+  place(); canvas.append(e);
+  return {e, place};
+}
+function marking(canvas, n) {
+  let start = null, b = null, shape = null;
+  const at = ev => { const r = canvas.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))]; };
+  canvas.onpointerdown = ev => {
+    if (ev.button || ev.target.closest("button")) return;
+    start = at(ev); b = [...start, ...start]; shape = drawBox(canvas, n, b);
+    canvas.setPointerCapture(ev.pointerId);
+  };
+  canvas.onpointermove = ev => {
+    if (!start) return;
+    const p = at(ev);
+    b.splice(0, 4, Math.min(start[0], p[0]), Math.min(start[1], p[1]), Math.max(start[0], p[0]), Math.max(start[1], p[1]));
+    shape.place();
+  };
+  canvas.onpointerup = () => {
+    if (!start) return;
+    start = null;
+    if (b[2] - b[0] < .005 || b[3] - b[1] < .003) { shape.e.remove(); return; }
+    const mine = b, e = shape.e;
+    (boxes[n] ??= []).push(mine);
+    const undo = el("button", {textContent: "\u00d7", onclick: () => { boxes[n] = boxes[n].filter(x => x !== mine); e.remove();
+      if (!document.querySelector(".box") && !listChanged) { $("again").hidden = true; $("saved").textContent = ""; } }});
+    undo.setAttribute("aria-label", "Remove this box");
+    if (b[2] > .92) Object.assign(undo.style, {left: "auto", right: "100%"});  // keep it on the page
+    e.append(undo); pending();
+  };
+  canvas.onpointercancel = () => { if (start) { start = null; shape.e.remove(); } };
+}
+
+function download(blob, name) {
+  const a = el("a", {href: URL.createObjectURL(blob), download: name});
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+async function save(what) {
+  if (what === "pdf" && !$("again").hidden && !confirm("Your changes are not applied yet. Save without them?")) return;
+  if (!state.native) {
+    const name = state.result.saveName;
+    download(await (await call(`/api/${what}`, {headers: mine()})).blob(), what === "pdf" ? name : name.replace(/\.pdf$/, "_report.txt"));
+    return;
+  }
+  if (await send(`/api/save/${what}`, {body: "", headers: mine()}) && state.saved) $("saved").textContent = state.saved + ".";
+}
+$("save").onclick = () => save("pdf");
+$("saveReport").onclick = () => save("report");
+$("edit").onclick = () => show("list");
+
+// After a refresh, carry on with the return that is still open
+(async () => {
+  await wait();
+  if (state.error) fail(state.error);
+  if (!state.draft) return;
+  showing = state.doc;
+  fillList();
+  const last = state.last;
+  if (last) {
+    for (const id of ["people", "businesses", "texts"]) $(id).replaceChildren();
+    last.people.forEach(p => addPerson(p.name, p.label, p.letters, p.entity));
+    const orgs = [...$("orgs").querySelectorAll("input")];
+    orgs.forEach(i => { i.checked = last.literals.includes(i.value); });
+    last.literals.filter(t => t && !orgs.some(i => i.value === t)).forEach(addText);
+    for (const i of $("kinds").querySelectorAll("input")) i.checked = !last.keep.includes(i.value);
+    document.querySelector(`[name=ssn][value=${last.ssn}]`).checked = true;
+    boxes = last.boxes || {};
+  }
+  if (state.result) { await fillResult(); show("result"); } else show("list");
+})();
+</script>
+</body>
+</html>

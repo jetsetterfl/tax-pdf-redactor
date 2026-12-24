@@ -1,0 +1,400 @@
+"""Regression tests for the security review before the first public release."""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pymupdf
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import redactor  # noqa: E402
+from test_app import open_with_picker, redact, server  # noqa: E402,F401
+from test_draft import cell, make, page_1040  # noqa: E402
+
+ME = redactor.Person("Marisol Okonkwo", "Taxpayer", True)
+FILLER = ("Ordinary interest and dividends are reported on this statement for the calendar year shown above "
+          "together with federal income withheld").split()
+
+
+def filler(p, y=60):
+    for i in range(0, len(FILLER), 6):
+        p.insert_text((40, y + 14 * (i // 6)), " ".join(FILLER[i:i + 6]), fontsize=10)
+
+
+def result(doc, tmp_path, people=(ME,), literals=(), boxes=None):
+    doc.save(tmp_path / "in.pdf")
+    src, pages = redactor.read_document((tmp_path / "in.pdf").read_bytes(), log=lambda *_: None)
+    return redactor.redact_document(src, pages, redactor.Profile(list(people), list(literals)), set(), "last4", boxes,
+                                log=lambda *_: None)
+
+
+def text_of(res):
+    return "".join(p.get_text() for p in pymupdf.open(stream=res.data))
+
+
+def dark(res, rect, page=0):
+    """Share of nearly black pixels in an area of the result."""
+    pix = pymupdf.open(stream=res.data)[page].get_pixmap(dpi=72, clip=rect, colorspace=pymupdf.csGRAY)
+    return sum(v < 60 for v in pix.samples) / len(pix.samples)
+
+
+@pytest.mark.parametrize("how", ["bar", "white cover", "white text", "invisible"])
+def test_1_text_nobody_can_see_is_not_carried_over(tmp_path, how):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Case note: divorce settlement pending Sunshine42", fontsize=10,
+                  color=(1, 1, 1) if how == "white text" else (0, 0, 0), render_mode=3 if how == "invisible" else 0)
+    if how in {"bar", "white cover"}:
+        c = 0 if how == "bar" else 1
+        p.draw_rect(pymupdf.Rect(35, 188, 300, 205), color=(c,) * 3, fill=(c,) * 3)
+    text = text_of(result(doc, tmp_path))
+    assert "Sunshine" not in text and "divorce" not in text and "dividends" in text
+
+
+def test_2_word_touched_by_a_drawn_box_is_not_selectable(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Reference-ID:Sunshine42", fontsize=10)
+    assert "Sunshine42" not in text_of(result(doc, tmp_path, boxes={0: [pymupdf.Rect(97, 193, 150, 199)]}))
+
+
+def picture(text, **kw):
+    q = pymupdf.open()
+    p = q.new_page(width=260, height=24)
+    p.insert_text((6, 16), text, fontsize=11, **kw)
+    return p.get_pixmap(dpi=200)
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_3a_sideways_picture_on_a_typed_page(tmp_path, turn):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    area = pymupdf.Rect(300, 300, 324, 560) if turn != 180 else pymupdf.Rect(200, 300, 460, 324)
+    p.insert_image(area, pixmap=picture("SSN 123-45-6789 Marisol Okonkwo"), rotate=turn)
+    res = result(doc, tmp_path)
+    assert {"ssn", "name"} <= {i.kind for i in res.items}
+    assert any("picture" in t or "scan" in t for _, t in res.questions)
+
+
+def test_3b_pale_text_in_a_picture(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_image(pymupdf.Rect(200, 300, 460, 324), pixmap=picture("SSN 123-45-6789 Marisol Okonkwo", color=(.75,) * 3))
+    assert {"ssn", "name"} <= {i.kind for i in result(doc, tmp_path).items}
+
+
+@pytest.mark.parametrize("angle", [30, 90, 270])
+def test_3c_typed_text_at_an_angle(tmp_path, angle):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    at = pymupdf.Point(300, 500)
+    p.insert_text(at, "SSN 123 45 6789 Marisol", fontsize=11, morph=(at, pymupdf.Matrix(angle)))
+    assert {"ssn", "name"} <= {i.kind for i in result(doc, tmp_path).items}
+
+
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_4_saving_never_writes_through_a_link(server, tmp_path, monkeypatch, link):  # noqa: F811
+    src = make(tmp_path / "ret.pdf")
+    before = src.read_bytes()
+    out = tmp_path / "Redacted_ret.pdf"
+    try:
+        os.symlink(src, out) if link == "symlink" else os.link(src, out)
+    except OSError:
+        pytest.skip("links need extra rights here")
+    redact(server, open_with_picker(server, monkeypatch, src))
+    server("POST", "/api/save/pdf", "")
+    server.settle()
+    assert src.read_bytes() == before
+    out2 = tmp_path / "out"
+    out2.mkdir()
+    os.symlink(src, out2 / "Redacted_ret.pdf")
+    assert redactor.main([str(src), "--no-review", "-o", str(out2)]) == 0
+    assert src.read_bytes() == before
+
+
+def test_5_one_result_never_replaces_another(tmp_path):
+    for name in ("Marisol 1040.pdf", "Martin 1040.pdf"):
+        doc = pymupdf.open()
+        p = doc.new_page()
+        filler(p, 200)
+        cell(p, 40, 50, 180, 24, "Your first name and middle initial", name.split()[0])
+        cell(p, 220, 50, 180, 24, "Last name", "Okonkwo")
+        doc.save(tmp_path / name)
+        assert redactor.main([str(tmp_path / name), "--no-review"]) == 0
+    assert len(list(tmp_path.glob("Redacted_*.pdf"))) == 2
+
+
+def test_6_every_name_line_in_a_k1_box():
+    doc = pymupdf.open()
+    p = doc.new_page(width=612, height=792)
+    p.insert_text((40, 40), "Schedule K-1 (Form 1065) 2025", fontsize=11)
+    cell(p, 40, 84, 270, 70, "B Partnership's name, address, city, state, and ZIP code", "Blue Harbor Dental",
+         "Associates of Ohio LLC", "900 INDUSTRIAL PARK", "DAYTON OH 45402")
+    cell(p, 40, 184, 270, 70, "F Name, address, city, state, and ZIP code for partner entered in E",
+         "TAMSIN R ABERNATHY &", "OSRIC PENHALIGON", "77 LAKEVIEW TER", "SPRINGFIELD IL 62704")
+    cell(p, 320, 92, 240, 26, "", "1 Ordinary business income")
+    page = redactor.PageState([redactor.Word(*w[:5]) for w in p.get_text("words")], [])
+    d = redactor.make_draft([[page]])
+    assert d.people == [("Person", "TAMSIN R ABERNATHY"), ("Person", "OSRIC PENHALIGON"),
+                        ("Business", "Blue Harbor Dental Associates of Ohio LLC")]
+    prof = redactor.Profile(redactor.draft_people(d), d.streets)
+    hidden = " ".join(f.text for f in redactor.detect(page.native, prof))
+    for x in ("Blue Harbor Dental", "Associates of Ohio LLC", "OSRIC PENHALIGON", "TAMSIN"):
+        assert x in hidden
+    assert "Ordinary" not in hidden
+
+
+def lay(*lines, size=10):
+    """Words set out as printed: one space apart, or a column apart for each '|'."""
+    out = []
+    for n, line in enumerate(lines):
+        x = 0
+        for t in line.split():
+            if t == "|":
+                x += 40
+                continue
+            out.append(redactor.Word(x, 14 * n, x + 6 * len(t), 14 * n + size, t))
+            x += 6 * len(t) + 3
+    return out
+
+
+def hidden(*lines, people=(ME,), literals=(), **kw):
+    found = redactor.detect(lay(*lines), redactor.Profile(list(people), list(literals)), **kw)
+    return " ".join(f.text for f in found)
+
+
+@pytest.mark.parametrize("lines,name", [
+    (["marisol okonkwo"], "Marisol Okonkwo"), (["OKONKWO2025"], "Marisol Okonkwo"),
+    (["www.okonkwodental.com"], "Marisol Okonkwo"), (["JOSE NUNEZ"], "José Núñez"),
+    (["Muller"], "Eva Müller"), (["WEISS"], "Eva Weiß"), (["O K O N K W O"], "Marisol Okonkwo"),
+    (["paid to Okon-", "kwo today"], "Marisol Okonkwo"), (["will penhaligon"], "Will Penhaligon"),
+    (["JSmith"], "John Smith"), (["王小明"], "王小明"),
+])
+def test_7_names_in_other_spellings(lines, name):
+    got = redactor.norm(hidden(*lines, people=[redactor.Person(name, "x")]))
+    printed = redactor.norm("".join(lines))
+    parts = [redactor.norm(p) for p in name.split() if redactor.norm(p) in printed]
+    assert parts and all(p in got for p in parts)
+
+
+def test_7_ordinary_words_that_are_also_names_stay():
+    people = [redactor.Person("Will Grant", "x"), redactor.Person("Mark May", "y")]
+    assert hidden("you will mark the box and may claim a grant", people=people) == ""
+
+
+@pytest.mark.parametrize("lines,digits", [
+    (["123.45.6789"], "123456789"), (["123/45/6789"], "123456789"), (["123-45-6789-A"], "123456789"),
+    (["SSN 123-45-", "6789 on file"], "123456789"), (["Checking acct 4478 2210 93"], "4478221093"),
+    (["card 4111 1111 1111 1111"], "4111111111111111"), (["GB29 NWBK 6016 1331 9268 19"], "2960161331926819"),
+    (["loan 12345678901234567890"], "12345678901234567890"), (["DOB 1971-03-14"], "19710314"),
+    (["DOB 03.14.1971"], "03141971"), (["+44 20 7946 0958"], "442079460958"), (["555/867-5309"], "5558675309"),
+    (["Passport number C0123456"], "0123456"), (["Date of birth 03 14 1971"], "03141971"),
+    (["Date of birth March 14, 1971"], "141971"), (["Account number 4478 2210 93"], "4478221093"),
+    (["Routing number 0210 0002 1"], "021000021"), (["Account number", "4478 2210 93"], "4478221093"),
+])
+def test_8_common_number_layouts(lines, digits):
+    got = "".join(c for c in hidden(*lines, people=[]) if c.isdigit())
+    assert digits in got
+
+
+@pytest.mark.parametrize("line", [
+    "15 | 1250000", "22 | 4375000", "500 | 20 | 1500", "Bank account fees | 12500", "Bank account fees 12500",
+    "2025 | 2024 | 12500 | 13750", "15 1250000",
+])
+def test_9_separate_amounts_are_not_joined(line):
+    assert hidden(line, people=[]) == ""
+
+
+def test_10_short_account_number_is_hidden_everywhere(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Account number 5550199", fontsize=10)
+    p.insert_text((40, 240), "Transfer from 5550199 to savings", fontsize=10)
+    p.insert_text((40, 280), "Identity Protection PIN 918273", fontsize=10)
+    p.insert_text((40, 320), "Entered 918273 online", fontsize=10)
+    p.insert_text((40, 360), "Total 5,550,199", fontsize=10)
+    text = text_of(result(doc, tmp_path))
+    assert "5550199" not in text and "918273" not in text and "5,550,199" in text
+
+
+@pytest.mark.parametrize("stem", ["okonkwo2025", "MOkonkwo 1040", "okonkwotax2025", "ssn 123.45.6789",
+                                  "DOB 1971-03-14", "Okónkwo 2025", "OKONKWO-1040"])
+def test_11_file_names(stem):
+    got = redactor.norm(redactor.safe_stem(stem, redactor.Profile([ME], [])))
+    assert "okonkwo" not in got and "123456789" not in got and "19710314" not in got
+
+
+def test_12_a_window_showing_another_return_is_refused(server, tmp_path):  # noqa: F811
+    a = make(tmp_path / "a.pdf").read_bytes()
+    server("POST", "/api/open", a, X_Name="a.pdf")
+    first = server.settle()
+    server("POST", "/api/open", a, X_Name="b.pdf")
+    second = server.settle()
+    assert first["doc"] != second["doc"]
+    body = json.dumps({"people": first["draft"]["people"], "literals": [], "keep": [], "ssn": "full"})
+    code, said, _ = server("POST", "/api/redact", body, X_Doc=first["doc"])
+    assert code == 409 and b"another" in said
+    assert server("POST", "/api/redact", body, X_Doc=second["doc"])[0] == 200
+    server.settle()
+    assert server("POST", "/api/save/pdf", "", X_Doc=first["doc"])[0] == 409
+
+
+def test_13_the_secret_is_not_put_on_a_command_line(monkeypatch, tmp_path):
+    import launch
+    opened = []
+    monkeypatch.setattr(launch, "PAGE", tmp_path / "open.html")
+    monkeypatch.setattr(launch.webbrowser, "open", lambda u: opened.append(u) or True)
+    monkeypatch.setattr(launch.sys, "platform", "linux")
+    assert launch.show("http://127.0.0.1:5/#topsecret")
+    assert "topsecret" not in opened[0] and "topsecret" in (tmp_path / "open.html").read_text()
+    if os.name != "nt":
+        assert (tmp_path / "open.html").stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize("line", ["4821 maple grove st", "N4821 Maple Rd", "RR 2 Box 1417", "PSC 1234 Box 5678"])
+def test_14_more_streets(line):
+    assert hidden(line, people=[]) == line
+
+
+@pytest.mark.parametrize("line", ["5 Tax Court settlement", "31 Taxes Paid To Point", "2 enter the total in the row"])
+def test_14_form_text_is_not_a_street(line):
+    assert hidden(line, people=[]) == ""
+
+
+def test_15_very_long_word_is_quick():
+    start = time.monotonic()
+    redactor.detect([redactor.Word(0, 0, 500, 10, "a" * 80_000)], redactor.Profile([ME], []))
+    assert time.monotonic() - start < 3
+
+
+def test_15_huge_page_does_not_crash(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page(width=14400, height=14400)
+    p.insert_text((400, 900), "Marisol Okonkwo ordinary dividends interest statement income", fontsize=300)
+    res = result(doc, tmp_path)
+    assert "Okonkwo" not in text_of(res)
+
+
+def test_15_library_messages_do_not_reach_the_console(tmp_path, capfd):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "x", fontsize=10)
+    doc.update_stream(p.get_contents()[-1], b"q OKONKWO_SECRET Q")
+    doc.save(tmp_path / "bad.pdf")
+    redactor.main([str(tmp_path / "bad.pdf")])
+    out = capfd.readouterr()
+    assert "OKONKWO_SECRET" not in out.out + out.err
+
+
+def test_reading_a_scan_sideways_does_not_hide_ordinary_text(tmp_path):
+    """Upside down, ordinary words and amounts can look like numbers."""
+    from test_redactor import make_pdf, ocr_text, scan
+    lines = [(40, 60 + 22 * i, t) for i, t in enumerate(
+        ["Statement of ordinary income and deductions", "Gross receipts or sales 912,400.", "Cost of goods sold 388,611.",
+         "Salaries and wages 145,300.", "Repairs and maintenance 8,816.", "Taxes and licenses 19,668.",
+         "Depreciation 61,199.", "Total deductions 598,601.", "Ordinary business income 118,869."])]
+    src = scan(make_pdf(tmp_path / "a.pdf", lines), tmp_path / "s.pdf")
+    src_doc, pages = redactor.read_document(src.read_bytes(), log=lambda *_: None)
+    res = redactor.redact_document(src_doc, pages, redactor.Profile([ME], []), set(), "last4", log=lambda *_: None)
+    assert [i.label for i in res.items] == []
+    (tmp_path / "o.pdf").write_bytes(res.data)
+    for amount in ("912,400", "388,611", "598,601", "118,869"):
+        assert amount in ocr_text(tmp_path / "o.pdf")
+
+
+@pytest.mark.parametrize("text", ["555 867 5309", "222 33 4444", "Account number 4478 2210 93"])
+def test_typewriter_spacing_on_a_scan(text):
+    """OCR boxes are low and tight, so an ordinary space looks wide beside them."""
+    words, x = [], 0
+    for t in text.split():
+        words.append(redactor.Word(x, 0, x + 5.4 * len(t), 6, t, ocr=True))
+        x += 5.4 * len(t) + 7.5
+    assert redactor.detect(words, redactor.Profile([], []))
+
+
+# ---- second look at the fixes
+
+@pytest.mark.parametrize("scanned", [False, True])
+@pytest.mark.parametrize("gap", [8, 11, 13, 15, 22])
+def test_every_ssn_in_a_column_however_many_rows(tmp_path, gap, scanned):
+    from test_redactor import make_pdf, ocr_text, scan
+    lines = [(40, 40, "Form 1040 Dependents and ordinary income statement for the year")]
+    doc = pymupdf.open(make_pdf(tmp_path / "a.pdf", lines))
+    p = doc[0]
+    p.insert_text((290, 170), "(2) Social security number", fontsize=7)
+    numbers = ["444 51 8881", "444 52 8882", "444 53 8883", "444 54 8884", "444 56 8886"]
+    for i, n in enumerate(numbers):
+        x = 292
+        for g in n.split():
+            p.insert_text((x, 184 + 13 * i), g, fontsize=10)
+            x += pymupdf.get_text_length(g, fontsize=10) + gap
+    doc.save(tmp_path / "b.pdf")
+    src = scan(tmp_path / "b.pdf", tmp_path / "s.pdf") if scanned else tmp_path / "b.pdf"
+    d, pages = redactor.read_document(src.read_bytes(), log=lambda *_: None)
+    res = redactor.redact_document(d, pages, redactor.Profile([ME], []), set(), "full", log=lambda *_: None)
+    (tmp_path / "o.pdf").write_bytes(res.data)
+    left = redactor.norm(ocr_text(tmp_path / "o.pdf") + text_of(res))
+    assert not [n for n in numbers if n[-4:] in left]
+
+
+def test_whole_column_below_a_heading():
+    dates = ["03/14/2011", "05/22/2013", "07/09/2016", "01/02/2018"]
+    assert hidden("Date of birth", *dates, people=[]) == " ".join(dates)
+    accounts = ["1234-5678", "8765-4321", "X12-345678", "5550199"]
+    assert sorted(hidden("Account number", *accounts, people=[]).split()) == sorted(accounts)
+
+
+@pytest.mark.parametrize("label", ["Employer's state ID number", "d Control number"])
+def test_wages_beside_an_id_are_not_taken_for_one(tmp_path, label):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    cell(p, 40, 200, 150, 24, label, "1234-5678")
+    cell(p, 190, 200, 120, 24, "16 State wages, tips, etc.", "85250")
+    p.insert_text((40, 300), "1a Wages from Form W-2", fontsize=10)
+    p.insert_text((400, 300), "85250", fontsize=10)
+    text = text_of(result(doc, tmp_path))
+    assert "1234-5678" not in text and text.count("85250") == 2
+
+
+@pytest.mark.parametrize("line", ["Balance of account | 125000", "Account fees 12500", "Account fees | 12500",
+                                  "Tax years 2021 2022 2023 2024", "1250 2000 3000 4500"])
+def test_amounts_and_years_stay(line):
+    assert hidden(line, people=[]) == ""
+
+
+@pytest.mark.parametrize("line", ["101 Isle of Palms Dr", "22 Top of the Hill Rd", "15 By The Sea Ln"])
+def test_streets_with_small_words(line):
+    assert hidden(line, people=[]) == line
+
+
+def test_short_names_only_count_beside_the_rest_of_the_name():
+    people = [redactor.Person("An Do", "x"), redactor.Person("Thi To Le", "y")]
+    assert hidden("If you do not have an account Do To the line to use", people=people) == ""
+    assert hidden("paid to AN DO and Thi To Le", people=people) == "AN DO Thi To Le"
+    assert hidden("An | Do | 222-33-4444", people=people).startswith("222-33-4444") is False or \
+        {"An", "Do"} <= set(hidden("An | Do | 222-33-4444", people=people).split())
+
+
+@pytest.mark.parametrize("name,line", [("Will Price", "will price"), ("Grace Young", "grace young")])
+def test_lower_case_names_made_of_everyday_words(name, line):
+    assert hidden(f"paid to {line} today", people=[redactor.Person(name, "x")]) == line
+
+
+def test_ssn_with_a_suffix():
+    assert "123-45-6789-01" in hidden("123-45-6789-01", people=[])
+
+
+def test_refused_window_does_not_adopt_the_other_document():
+    page = (Path(redactor.__file__).parent / "ui.html").read_text(encoding="utf-8")
+    assert '"X-Doc": state.doc' not in page and '"X-Doc": showing' in page

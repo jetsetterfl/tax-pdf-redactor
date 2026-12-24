@@ -1,0 +1,29 @@
+name: Something went wrong
+description: A problem that did not expose private data
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not attach a tax document, private list, report or screenshot of one.** Issues are public.
+        If something private was missed or leaked, use the **Security** tab instead.
+  - type: checkboxes
+    attributes:
+      label: Private data
+      options:
+        - label: Nothing here comes from a real tax document. Every example is invented.
+          required: true
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Form and year
+      placeholder: Schedule K-1 (Form 1065), 2025
+  - type: dropdown
+    attributes:
+      label: System
+      options: [Mac, Windows, Linux]
+    validations:
+      required: true

@@ -1,0 +1,344 @@
+"""The Tax PDF Redactor window: pick a PDF, check the list, review the redacted result.
+
+Everything stays on this computer. The server only answers this machine, only
+with a secret made fresh at each start, and keeps documents in memory. Nothing
+is saved until you press the save button in the page. The redacted PDF then
+goes in the folder the original came from.
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import os
+import secrets
+import signal
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote
+
+import pymupdf
+
+import dialogs
+import launch
+import redactor
+
+MAX_PDF = 300 * 1024 * 1024
+PAGE = Path(__file__).resolve().parent / "ui.html"
+NATIVE = dialogs.available()
+
+
+class Session:
+    """The one document being worked on. One job runs at a time."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.busy = False
+        self.reset()
+
+    def reset(self):
+        self.phase, self.message, self.error, self.locked = "empty", "", "", False
+        self.name, self.raw = "", b""
+        self.src = self.pages = self.draft = None
+        self.result, self.images, self.save_name, self.sizes = None, [], "", []
+        self.doc = ""  # changes with every document, so an old window cannot act on a new one
+        self.outputs: dict[str, Path] = {}  # what we saved, and may replace
+        self.folder: Path | None = None  # where the original is, when we know
+        self.saved, self.cancelled = "", False
+        self.last = None  # the list and boxes as last sent, so a page refresh loses nothing
+
+    def start(self, job, *args) -> bool:
+        with self.lock:
+            if self.busy:
+                return False
+            self.busy, self.error, self.locked, self.message = True, "", False, "Starting"
+            self.saved, self.cancelled = "", False
+        threading.Thread(target=self._run, args=(job, *args), daemon=True).start()
+        return True
+
+    def _run(self, job, *args):
+        try:
+            job(*args)
+        except redactor.NeedsPassword as e:
+            self.locked, self.error = True, str(e)
+        except redactor.RedactionError as e:
+            self.error = str(e)
+        except PermissionError:
+            self.error = dialogs.BLOCKED
+        except Exception as e:  # never show details that could hold private text
+            self.error = f"unexpected problem ({type(e).__name__})"
+        finally:
+            self.busy = False
+
+    def log(self, text):
+        self.message = text.strip().rstrip(".").capitalize()
+
+    def pick(self):
+        self.message = "Choose your PDF in the window that opened"
+        path = dialogs.ask("file")
+        if path is None:
+            self.cancelled = True
+            return
+        self.open(path.read_bytes(), path.name, path.parent)
+
+    def open(self, data: bytes, name: str, folder: Path | None = None):
+        self.reset()
+        self.raw, self.name, self.folder, self.doc = data, name, folder, secrets.token_hex(8)
+        self.read("")
+
+    def read(self, password: str):
+        self.src, self.pages = redactor.read_document(self.raw, password, self.log)
+        self.raw = b""
+        self.draft = redactor.make_draft([self.pages])
+        self.phase = "list"
+
+    def save(self, what: str):
+        if self.folder is None:
+            self.message = "Choose a folder in the window that opened"
+            self.folder = dialogs.ask("folder")
+            if self.folder is None:
+                self.cancelled = True
+                return
+        self.message = "Saving"
+        dest = self.folder / self.save_name
+        data = self.result.data
+        if what == "report":
+            dest = dest.with_name(dest.stem + "_report.txt")
+            data = redactor.report_text(self.save_name, self.result).encode()
+        # Replace only what this window saved. Anything else there may be another person's.
+        wanted, mine = dest, self.outputs.get(what)
+        dest = mine if mine and mine.parent == dest.parent and mine.stem.startswith(dest.stem) \
+            else redactor.free_name(dest)
+        replaced = dest == mine
+        try:
+            redactor.write_private(dest, data)
+            self.outputs[what] = dest
+        except PermissionError:
+            raise
+        except OSError as e:
+            self.folder = None
+            raise redactor.RedactionError(f"the file could not be saved there ({e.strerror}). Press save again "
+                                   "to choose another folder") from None
+        self.saved = f"{'Replaced' if replaced else 'Saved'} {dest}"
+        if dest.name != wanted.name:
+            self.saved += f". An earlier {wanted.name} was already there and was kept, so take care to use the new one"
+
+    def redact(self, profile, keep, ssn, boxes):
+        self.result, self.images, self.phase = None, [], "list"
+        rects = {n: [pymupdf.Rect(b[0] * r.width, b[1] * r.height, b[2] * r.width, b[3] * r.height)
+                     for b in areas]
+                 for n, areas in boxes.items() for r in [self.src.doc[n].rect]}
+        result = redactor.redact_document(self.src, self.pages, profile, keep, ssn, rects, self.log)
+        self.message = "Drawing the pages"
+        done = pymupdf.open(stream=result.data)
+        self.images = [p.get_pixmap(dpi=120).tobytes("jpeg", jpg_quality=80) for p in done]
+        self.sizes = [[p.rect.width, p.rect.height] for p in done]
+        self.save_name = redactor.redacted_name(Path(self.name).stem, profile)
+        self.result, self.phase = result, "result"
+
+    def state(self) -> dict:
+        out = {"phase": self.phase, "busy": self.busy, "message": self.message,
+               "error": self.error, "locked": self.locked, "name": self.name, "doc": self.doc,
+               "native": NATIVE, "version": redactor.__version__, "saved": self.saved, "cancelled": self.cancelled}
+        if self.busy:
+            return out
+        out["last"] = self.last
+        if self.draft:
+            d = self.draft
+            people = [vars(p) for p in redactor.draft_people(d)]
+            out["draft"] = {
+                "people": people, "streets": d.streets, "orgs": d.orgs,
+                "warning": redactor.draft_warning(d), "pages": len(self.pages),
+                "unread": [n for n, p in enumerate(self.pages, 1) if p.withheld],
+                "numbers": [f"SSN XXX-XX-{k[-4:]}" if v == "ssn" else f"Account ending {k[-2:]}"
+                            for k, v in d.numbers.items()]}
+            out["kinds"] = {k: v for k, v in redactor.KINDS.items() if k not in {"name", "custom"}}
+        if self.result:
+            out["result"] = {
+                "items": [{"page": i.page, "kind": redactor.KINDS[i.kind], "label": i.label}
+                          for i in self.result.items],
+                "questions": [{"page": p, "text": t} for p, t in self.result.questions],
+                "unused": self.result.unused, "sizes": self.sizes, "saveName": self.save_name}
+        return out
+
+
+def parse_request(body: dict, pages: int):
+    """Turn the page's JSON into arguments, refusing anything malformed."""
+    people = [redactor.Person(str(p["name"]).strip(), str(p["label"]).strip()[:40] or "[NAME]",
+                           p.get("letters", True) is True, p.get("entity") is True)
+              for p in body["people"] if redactor.norm(str(p["name"]))]
+    if not people:
+        raise redactor.RedactionError("add at least one person or business, so names can be hidden")
+    keep = set(body.get("keep", []))
+    if keep - redactor.KINDS.keys() or body.get("ssn") not in {"last4", "full"}:
+        raise ValueError
+    boxes = {}
+    for n, areas in body.get("boxes", {}).items():
+        if not 0 <= int(n) < pages:
+            raise ValueError
+        boxes[int(n)] = [[min(1.0, max(0.0, float(v))) for v in a] for a in areas if len(a) == 4]
+    literals = [str(x) for x in body.get("literals", []) if redactor.norm(str(x))]
+    return redactor.Profile(people, literals), keep, body["ssn"], boxes
+
+
+def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
+    token, session = secrets.token_urlsafe(24), Session()
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version, sys_version = "TaxPdfRedactor", ""
+
+        def log_message(self, *_):  # file names can be private: log nothing
+            pass
+
+        def reply(self, code: int, body: bytes = b"", kind: str = "application/json", extra=()):
+            self.send_response(code)
+            for k, v in (("Content-Type", kind), ("Content-Length", str(len(body))),
+                         ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                         ("Referrer-Policy", "no-referrer"), ("X-Frame-Options", "DENY"), *extra):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def json(self, data, code=200):
+            self.reply(code, json.dumps(data).encode())
+
+        def allowed(self) -> bool:
+            # Host check stops other web sites reaching us by renaming; the secret
+            # header stops them sending requests at all.
+            host = self.headers.get("Host", "")
+            if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
+                self.reply(403)
+                return False
+            if self.path == "/" and self.command == "GET":
+                return True
+            if not hmac.compare_digest(self.headers.get("X-Redactor-Key", "").encode(), token.encode()):
+                self.reply(403)
+                return False
+            return True
+
+        def do_GET(self):
+            if not self.allowed():
+                return
+            if self.headers.get("X-Doc", session.doc) != session.doc:
+                return self.reply(409)
+            if self.path == "/":
+                nonce = secrets.token_urlsafe(16)
+                csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                       "img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+                       "frame-ancestors 'none'")
+                html = PAGE.read_text(encoding="utf-8").replace("{{nonce}}", nonce)
+                self.reply(200, html.encode(), "text/html; charset=utf-8",
+                           [("Content-Security-Policy", csp)])
+            elif self.path == "/api/state":
+                self.json(session.state())
+            elif self.path == "/api/pdf" and session.result:
+                self.reply(200, session.result.data, "application/pdf")
+            elif self.path == "/api/report" and session.result:
+                self.reply(200, redactor.report_text(session.save_name, session.result).encode(), "text/plain")
+            elif self.path.startswith("/api/page/"):
+                n = self.path.rsplit("/", 1)[1]
+                images = session.images
+                if n.isdigit() and int(n) < len(images):
+                    self.reply(200, images[int(n)], "image/jpeg")
+                else:
+                    self.reply(404)
+            else:
+                self.reply(404)
+
+        def do_POST(self):
+            if not self.allowed():
+                return
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                return self.reply(411)
+            if not 0 <= size <= MAX_PDF:
+                return self.reply(413)
+            body = self.rfile.read(size)
+            doc = self.headers.get("X-Doc")
+            if doc is not None and doc != session.doc:
+                return self.json({"error": "another PDF was opened in a different window. Choose this PDF again"}, 409)
+            if self.path == "/api/open":
+                ok = session.start(session.open, body, unquote(self.headers.get("X-Name", "document.pdf")))
+            elif self.path == "/api/pick":
+                if not NATIVE:
+                    return self.reply(404)
+                ok = session.start(session.pick)
+            elif self.path == "/api/unlock":
+                if not session.raw:
+                    return self.json({"error": "choose the PDF again"}, 409)
+                ok = session.start(session.read, unquote(self.headers.get("X-Password", "")))
+            elif self.path in {"/api/save/pdf", "/api/save/report"}:
+                if session.busy or not session.result:
+                    return self.json({"error": "there is nothing to save yet"}, 409)
+                if not NATIVE and session.folder is None:
+                    return self.reply(404)
+                ok = session.start(session.save, self.path.rsplit("/", 1)[1])
+            elif self.path == "/api/redact":
+                if session.busy or not session.pages:
+                    return self.json({"error": "no document is ready"}, 409)
+                try:
+                    sent = json.loads(body)
+                    args = parse_request(sent, len(session.pages))
+                except redactor.RedactionError as e:
+                    return self.json({"error": str(e)}, 400)
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    return self.json({"error": "the list could not be read"}, 400)
+                ok = session.start(session.redact, *args)
+                if ok:
+                    session.last = sent
+            elif self.path == "/api/quit":
+                self.json({})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            elif self.path == "/api/clear":
+                ok = not session.busy
+                if ok:
+                    session.reset()
+            else:
+                return self.reply(404)
+            self.json({} if ok else {"error": "still working on the last request"}, 200 if ok else 409)
+
+    class Server(ThreadingHTTPServer):
+        # On Windows, "reuse" would let another program share our port.
+        allow_reuse_address = os.name != "nt"
+
+    server = Server(("127.0.0.1", port), Handler)
+    server.daemon_threads = True
+    # The secret sits after the #, which browsers never send over the network.
+    return server, f"http://127.0.0.1:{server.server_port}/#{token}"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Open Tax PDF Redactor in your browser.")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--no-browser", action="store_true", help="print the address instead of opening it")
+    ap.add_argument("--run-file", type=Path, help="record the process number and address here while running")
+    a = ap.parse_args()
+    if not redactor.TESSERACT:
+        print(redactor.NEED_TESSERACT, file=sys.stderr)
+        return 2
+    server, url = make_server(a.port)
+    print("Tax PDF Redactor is running on this computer only. Press Ctrl+C here to close it.", flush=True)
+    if a.no_browser or not launch.show(url):
+        print(url, flush=True)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)  # end cleanly, like Ctrl+C
+    try:
+        if a.run_file:
+            redactor.write_private(a.run_file, f"{os.getpid()}\n{url}\n".encode())
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        launch.PAGE.unlink(missing_ok=True)
+        if a.run_file:
+            a.run_file.unlink(missing_ok=True)
+    print("\nClosed. Nothing was kept.", flush=True)
+    os._exit(0)  # do not wait for a page that is still being read
+
+
+if __name__ == "__main__":
+    sys.exit(main())

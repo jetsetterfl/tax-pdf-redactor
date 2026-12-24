@@ -1,0 +1,113 @@
+# Tax PDF Redactor
+
+Hide the personal details in a US tax return before you share it with an AI assistant or
+anyone else. Tax PDF Redactor finds names, Social Security numbers, bank details, addresses and
+more, lets you check the list, and makes a new PDF with them blacked out.
+
+**Everything happens on your own computer.** Nothing is uploaded.
+
+![The same page before and after redaction](docs/images/before-after.png)
+
+> [!WARNING]
+> No tool catches everything. **Look at every page before you share it.** Tax PDF Redactor comes
+> with no warranty, and is not tax, legal or security advice.
+
+Works with Form 1040, W-2, 1099, Schedule K-1 (Forms 1065, 1120-S and 1041) and business
+returns, on Mac, Windows and Linux. It has been tested on official IRS forms filled with
+invented data, typed and scanned.
+
+## Use
+
+New here? Follow the [How-To guide](docs/HOW-TO.md). In short, install
+[uv](https://docs.astral.sh/uv/) and [Tesseract](https://tesseract-ocr.github.io/), then:
+
+| | Start | Stop |
+|---|---|---|
+| Mac | `scripts/mac/start.sh` | `scripts/mac/stop.sh` |
+| Windows | double-click `scripts\windows\start.bat` | double-click `scripts\windows\stop.bat` |
+| Linux | `scripts/linux/start.sh` | `scripts/linux/stop.sh` |
+
+1. **Choose the PDF.** Tax PDF Redactor drafts a list of the people, businesses and streets in it.
+2. **Check the list.** Fix spellings, add anyone missing, tick employers to hide.
+3. **Review every page.** "Needs your eyes" lists what it could not do or is unsure about.
+   Drag a box over anything it missed, then press *Redact again*.
+4. **Save.** The result goes beside the original as `Redacted_<original name>.pdf`.
+   Nothing is written to disk before this, and the original is never changed.
+
+Names show their first two letters (`Ma*** Ok***`) so you can tell whose return it is.
+Untick *First letters* to show a label such as `Child A` instead.
+
+### Without the window
+
+```bash
+uv run redactor.py ~/Documents/taxes/2025-return.pdf
+```
+
+The first run drafts a private list beside the PDF (`2025-return.private.toml`) and
+stops. Check the list, then run the same command to save `Redacted_2025-return.pdf` in
+the same folder. A folder of PDFs shares one list, `private.toml`.
+
+| Option | Effect |
+|---|---|
+| `--no-review` | Draft the list and redact in one go |
+| `--ssn full` | Hide all SSN digits, not just the first five |
+| `--keep ein,dob` | Leave some kinds visible (`--help` lists them) |
+| `-o FOLDER` | Save somewhere else |
+
+## What it hides
+
+- **By pattern:** SSN/ITIN, EIN, phone, email, PTIN, street and PO box, ZIP+4
+  (keeps the 5-digit ZIP), card numbers, IBANs, and any unformatted number of 8 to 34 digits.
+- **By the label printed nearby:** routing and account numbers, IP PIN and other
+  PINs, date of birth, apartment, state ID, passport, control number, signature areas.
+- **From the list:** names (whole, or first and last separately), the business or
+  trust a return or K-1 is about (matched as a phrase), streets, and anything you add.
+
+Dollar amounts, form text, city, state and ZIP stay.
+
+## How it stays safe
+
+- Each page is redrawn as a picture with the areas painted over, in a new PDF.
+  Hidden text, form fields, notes, attachments and metadata are not copied. The
+  searchable text holds only words you can see in the redacted picture.
+- Redacted pages are read again with OCR until nothing sensitive is found. If that
+  never happens, no file is written.
+- A page that can't be read is blacked out completely.
+- The window is served only to this computer, needs a secret made fresh at each start,
+  and loads nothing from the internet.
+
+## What it can miss
+
+- Handwriting, stamps, and very faint or poor scans.
+- A signature with no printed "signature" label near it.
+- Names missing from the list. Drafting relies on the labels printed on the forms, so
+  a name that only appears in a letter or statement may not be found.
+- Streets without a word like St or Ave, away from an address label
+  ("4821 Broadway"). Check yours is on the list.
+- A business name shortened or split in an unusual way.
+- Facts that identify you indirectly: employer, occupation, city, exact income.
+- State returns and other forms may use layouts it has not seen. Check them closely.
+
+Private lists (`*.private.toml`) hold real personal data. Never upload them. Git ignores
+them and all PDFs.
+
+## Documentation
+
+| | |
+|---|---|
+| [How-To guide](docs/HOW-TO.md) | Install and use it, step by step |
+| [How it is built](docs/ARCHITECTURE.md) | The design, for contributors and the curious |
+| [Security](SECURITY.md) | What it protects against, and reporting a leak privately |
+| [Contributing](CONTRIBUTING.md) | Setting up, adding a form, the rules |
+| [Changelog](CHANGELOG.md) | What changed |
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [how it is built](docs/ARCHITECTURE.md). Report a missed redaction privately, as
+[SECURITY.md](SECURITY.md) explains. **Never attach a real tax document to an issue.**
+
+## License
+
+[AGPL-3.0-or-later](LICENSE). Tax PDF Redactor uses [PyMuPDF](https://pymupdf.readthedocs.io/)
+(AGPL-3.0) to read and write PDFs, and runs [Tesseract](https://github.com/tesseract-ocr/tesseract)
+(Apache-2.0) to read scans.

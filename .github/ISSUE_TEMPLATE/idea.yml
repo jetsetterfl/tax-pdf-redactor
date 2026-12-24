@@ -1,0 +1,11 @@
+name: Suggest a form or an improvement
+description: A form that is handled badly, or an idea
+body:
+  - type: markdown
+    attributes:
+      value: "**Do not attach a real tax document.** A link to the blank form is ideal."
+  - type: textarea
+    attributes:
+      label: What would help, and why?
+    validations:
+      required: true

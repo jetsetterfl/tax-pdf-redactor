@@ -1,0 +1,21 @@
+# Anything that could hold real personal data
+*.pdf
+profile.toml
+private.toml
+*.private.toml
+redacted/
+__pycache__/
+.pytest_cache/
+.venv/
+.run/
+
+# Real documents and anything made from them
+data/
+*.PDF
+Redacted_*
+*_report.txt
+.DS_Store
+.dashboard/
+open-tax-pdf-redactor.html
+.*.tmp
+tests/irs_forms/
