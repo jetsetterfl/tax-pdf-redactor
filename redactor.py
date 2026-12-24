@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tomllib
 import unicodedata
-from collections import Counter
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -633,7 +633,13 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
             for r, idx in found.items():
                 add("name", r, idx, label=label)
 
+    # A listed "Acme Widgets Inc" is also printed as "Acme Widgets".
+    firms = [Person(lit, GENERIC["custom"], False, True) for lit in profile.literals
+             if not any(c.isdigit() for c in lit) and len(lit.split()) > 1
+             and all(t[:1].isupper() or t in {"of", "and", "the", "&", "for"} for t in lit.split())]
     for r, row in enumerate(rows):
+        for idx, label in entity_hits(row, firms):
+            add("custom", r, idx, label=label)
         for lit in profile.literals:
             loose = sum(c.isdigit() for c in lit) >= 5
             n = norm(lit).translate(FOLD)
@@ -914,10 +920,8 @@ class PageState:
             return "".join(norm(o.text) for o in sorted(here, key=lambda o: o.x0))
 
         def seen(w: Word) -> bool:
-            # Exactly, because hidden text can differ from what is printed by a letter. Only a
-            # plain number may be read with look-alike letters, as in 5O8 for 508.
-            text, printed = norm(w.text), read(w)
-            return bool(text) and (text == printed or text.isdigit() and text == printed.translate(FOLD))
+            # Exactly, because hidden text can differ from what is printed by a single letter.
+            return bool(norm(w.text)) and norm(w.text) == read(w)
 
         open_words = [w for w in self.native
                       if not any(w.rect.intersects(r) for r in by_hand) and not covered(w, burned)]
@@ -1050,9 +1054,11 @@ class Document:
         if readable(best) + readable(state.native) < 5:
             # Almost no words. Unless the page is blank, or what is on it was read clearly, hide it all.
             pix = self.render(n, 72)
+            zoom = pymupdf.Matrix(pix.width / page.rect.width, pix.height / page.rect.height)
             for w in best:
-                if w.conf >= 70:
-                    pix.set_rect((w.rect + (-2, -2, 2, 2)).irect, (255,) * pix.n)
+                size = (w.x1 - w.x0) / max(w.h, 1) / max(len(w.text), 1)  # width of a letter, for its height
+                if w.conf >= 80 and len(norm(w.text)) > 1 and w.h < 40 and 0.2 < size < 1.5:
+                    pix.set_rect((w.rect * zoom + (-2, -2, 2, 2)).irect & pix.irect, (255,) * pix.n)
             state.withheld = sum(pix.samples.count(bytes([v])) for v in range(225)) > 40
         return state
 
@@ -1491,6 +1497,18 @@ def workers() -> int:
     return max(1, (os.cpu_count() or 2) - 1)
 
 
+def in_turn(pool: ThreadPoolExecutor, work, items):
+    """Like pool.map, but prepares only a few items ahead, so a long return's pictures
+    are not all in memory at once."""
+    ahead: deque = deque()
+    for item in items:
+        ahead.append(pool.submit(work, item))
+        if len(ahead) > workers() + 1:
+            yield ahead.popleft().result()
+    while ahead:
+        yield ahead.popleft().result()
+
+
 def read_file(path: Path) -> tuple[Document, list[PageState]]:
     data = path.read_bytes()
     try:
@@ -1504,12 +1522,12 @@ def read_document(data: bytes, password: str = "", log=print) -> tuple[Document,
     count = len(src.doc)
     log(f"  reading {count} page(s)...")
     with ThreadPoolExecutor(max_workers=workers()) as pool:
-        first = list(pool.map(lambda v: ocr(*v), (src.png(n) for n in range(count))))
+        first = list(in_turn(pool, lambda v: ocr(*v), (src.png(n) for n in range(count))))
         pages = [src.read_page(n, words) for n, words in enumerate(first)]
         busy = [n for n, p in enumerate(pages) if p.pictures]
         if busy:
             log(f"  looking closer at {len(busy)} page(s) with pictures...")
-        for n, readings in zip(busy, pool.map(read_views, (src.other_views(n) for n in busy))):
+        for n, readings in zip(busy, in_turn(pool, read_views, (src.other_views(n) for n in busy))):
             pages[n].others += readings
     return src, pages
 
@@ -1598,8 +1616,8 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
         todo = [n for n in range(count) if not pages[n].withheld]
         for _ in range(MAX_ROUNDS):
             log(f"  checking {len(todo)} redacted page(s)...")
-            again = pool.map(lambda v: ocr(*v), (src.png(n, pages[n].rects) for n in todo))
-            closer = pool.map(read_views, (src.other_views(n, pages[n].rects) if pages[n].pictures else [] for n in todo))
+            again = in_turn(pool, lambda v: ocr(*v), (src.png(n, pages[n].rects) for n in todo))
+            closer = in_turn(pool, read_views, (src.other_views(n, pages[n].rects) if pages[n].pictures else [] for n in todo))
             dirty = []
             for n, words, views in zip(todo, again, closer):
                 pages[n].visible = words
@@ -1665,6 +1683,10 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
                           "left visible. Is that all right?"))
     for kind in sorted(keep):
         out.append((None, f"You chose to leave this visible: {KINDS[kind]}."))
+    everyday = {norm(t) for x in profile.people if not x.entity for t in x.name.split()} & COMMON_NAMES
+    if any(norm(w.text) in everyday for p in pages for w in p.visible):
+        out.append((None, "A name on your list is also an everyday word, such as Will or Grant. Where it is printed "
+                          "in small letters away from the rest of the name, it was left visible. Is that all right?"))
     for n, p in enumerate(pages, 1):
         if p.withheld:
             out.append((n, "Could not be read, so the whole page is blacked out."))

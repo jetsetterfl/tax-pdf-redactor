@@ -494,7 +494,7 @@ def test_program_on_the_old_port_is_not_taken_for_ours(tmp_path, monkeypatch):
     assert seen and "our-secret" not in "".join(seen)
 
 
-@pytest.mark.parametrize("printed,behind", [("divorces", "divorce"), ("508", "SOB")])
+@pytest.mark.parametrize("printed,behind", [("divorces", "divorce"), ("508", "SOB"), ("SOB", "508")])
 def test_hidden_text_that_is_part_of_or_looks_like_what_is_printed(tmp_path, printed, behind):
     doc = pymupdf.open()
     p = doc.new_page()
@@ -560,3 +560,43 @@ def test_ssn_only_in_a_picture_counts_beside_a_typed_one(tmp_path):
     doc.save(tmp_path / "in.pdf")
     _, pages = redactor.read_document((tmp_path / "in.pdf").read_bytes(), log=lambda *_: None)
     assert {"222334444", "123456789"} <= set(redactor.make_draft([pages]).numbers)
+
+
+def test_everyday_word_that_is_a_name_is_mentioned(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Paid to Will Grant, and later the grant was closed", fontsize=12)
+    res = result(doc, tmp_path, [redactor.Person("Will Grant", "Taxpayer", False)])
+    assert "Will" not in text_of(res)
+    assert any("everyday word" in q for _, q in res.questions)
+
+
+def test_ticked_employer_is_also_hidden_in_its_short_form():
+    found = hidden("Wages from Acme Widgets and widgets sold", people=[], literals=["ACME WIDGETS INC"])
+    assert found == "Acme Widgets"
+
+
+def test_large_marks_misread_as_a_letter_do_not_make_a_page_readable(tmp_path):
+    doc = pymupdf.open()
+    filler(doc.new_page())
+    p = doc.new_page()
+    p.draw_line((200, 200), (200, 500), width=8)  # OCR may call this "l" or "|"
+    p.draw_circle((350, 350), 80, width=6)
+    withheld = {n for n, text in result(doc, tmp_path).questions if "whole page is blacked out" in text}
+    assert withheld == {2}
+
+
+def test_long_returns_are_read_a_few_pages_at_a_time():
+    from concurrent.futures import ThreadPoolExecutor
+    made, done = [], []
+
+    def items():
+        for n in range(200):
+            made.append(n)
+            assert len(made) - len(done) <= redactor.workers() + 3
+            yield n
+    with ThreadPoolExecutor(2) as pool:
+        for x in redactor.in_turn(pool, lambda n: n * 2, items()):
+            done.append(x)
+    assert done == [2 * n for n in range(200)]
