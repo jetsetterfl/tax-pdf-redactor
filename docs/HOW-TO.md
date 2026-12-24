@@ -107,7 +107,8 @@ by accident, start it again to get the page back.
 
 **2. Choose the PDF.** Press **Choose PDF** and pick the file in the window that opens. If
 a Mac asks whether Terminal may access the folder, press Allow. You can also drop the
-file on the page. Allow a second or two per page. If the PDF is locked, you'll be asked for its password.
+file on the page. Allow up to 5 seconds per page, or 12 for a
+scan, and longer on a slow or busy computer. If the PDF is locked, you'll be asked for its password.
 
 **3. Check the list.** Tax PDF Redactor shows everyone and everything it found.
 
