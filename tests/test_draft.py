@@ -1,4 +1,5 @@
 """Drafting the private list from the return itself. Everyone here is invented."""
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -124,7 +125,7 @@ def test_list_is_drafted_from_the_return(tmp_path, dependents, scanned, capsys):
     text = draft.read_text()
     assert '# "ACME WIDGETS INC"' in text and '# "First Fictional Bank"' in text  # suggestions only
     assert "222-33-4444" not in text and "XXX-XX-4444" in text
-    assert draft.stat().st_mode & 0o077 == 0
+    assert (os.name == "nt" or draft.stat().st_mode & 0o077 == 0)
 
     assert redactor.main([str(src), "-o", str(tmp_path / "out")]) == 0  # second run uses the reviewed list
     [out] = (tmp_path / "out").glob("*.pdf")

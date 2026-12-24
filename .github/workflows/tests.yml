@@ -16,7 +16,7 @@ jobs:
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -57,6 +57,12 @@ jobs:
             macOS) brew install --quiet tesseract ;;
             Windows) choco install tesseract --no-progress -y ;;
           esac
+
+      # If the IRS site is down or a form was revised, this shows a warning and those tests are skipped.
+      - name: Fetch official blank IRS forms
+        if: steps.changed.outputs.code == 'true' && runner.os == 'Linux'
+        continue-on-error: true
+        run: python3 tools/get_irs_forms.py
 
       - name: Run the tests
         if: steps.changed.outputs.code == 'true'

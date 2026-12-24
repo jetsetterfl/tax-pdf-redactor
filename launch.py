@@ -1,9 +1,11 @@
 """Start and stop Tax PDF Redactor in the background. Used by the scripts for each system."""
 from __future__ import annotations
 
+import hmac
 import http.client
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -27,22 +29,34 @@ def record() -> tuple[int, str] | None:
         return None
 
 
-def ask(url: str, method: str, path: str) -> tuple[int, dict] | None:
+def ask(url: str, method: str, path: str, with_key: bool = True) -> tuple[int, dict] | None:
     """Talk to the server. None if nothing that knows our secret is there."""
     where = urlsplit(url)
     try:
         c = http.client.HTTPConnection(where.hostname, where.port, timeout=3)
-        c.request(method, path, b"" if method == "POST" else None, {"X-Redactor-Key": where.fragment})
+        c.request(method, path, b"" if method == "POST" else None, {"X-Redactor-Key": where.fragment} if with_key else {})
         r = c.getresponse()
         body = r.read()
-        return (r.status, json.loads(body or b"{}")) if r.status != 403 else None
+        found = json.loads(body or b"{}")
+        return (r.status, found) if r.status != 403 and isinstance(found, dict) else None
     except (OSError, ValueError, http.client.HTTPException):
         return None
 
 
+def genuine(url: str) -> bool:
+    """Is it our own server, and not another program that got its old port? It has to prove that
+    it knows the secret before we send the secret or open the page."""
+    nonce = secrets.token_hex(16)
+    answer = ask(url, "GET", f"/api/hello/{nonce}", with_key=False)
+    proof = hmac.new(urlsplit(url).fragment.encode(), nonce.encode(), "sha256").hexdigest()
+    return bool(answer) and hmac.compare_digest(str(answer[1].get("proof", "")).encode(), proof.encode())
+
+
 def running() -> tuple[int, str, dict] | None:
     known = record()
-    answer = ask(known[1], "GET", "/api/state") if known else None
+    if not known or not genuine(known[1]):
+        return None
+    answer = ask(known[1], "GET", "/api/state")
     return (*known, answer[1]) if answer and "phase" in answer[1] else None
 
 

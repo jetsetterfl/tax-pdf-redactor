@@ -38,7 +38,7 @@ the layout instead, with invented values:
 ## Reviews
 
 Before the first release, a separate AI reviewer attacked the code using invented documents.
-Its findings were fixed and are now tests, in `tests/test_review.py`. No person or security
-firm has audited Tax PDF Redactor.
+Another then read the finished code. Nearly all of their findings have tests, in
+`tests/test_review.py`. No person or security firm has audited Tax PDF Redactor.
 
 Only the latest version gets fixes.

@@ -1,6 +1,7 @@
 """The local window's server: who it answers, and the full flow."""
 import http.client
 import json
+import os
 import sys
 import threading
 import time
@@ -118,7 +119,7 @@ def test_picked_file_is_saved_beside_the_original(server, tmp_path, monkeypatch)
     server("POST", "/api/save/pdf", "")
     s = server.settle()
     out = tmp_path / "Redacted_2025 return.pdf"
-    assert str(out) in s["saved"] and out.stat().st_mode & 0o077 == 0
+    assert str(out) in s["saved"] and (os.name == "nt" or out.stat().st_mode & 0o077 == 0)
     assert "Ma***" in pymupdf.open(out)[0].get_text() and src.read_bytes() == before
     server("POST", "/api/save/report", "")
     server.settle()
@@ -147,11 +148,12 @@ def test_cancelling_the_file_window_changes_nothing(server, tmp_path, monkeypatc
 
 
 def test_folder_that_cannot_be_written_is_explained(server, tmp_path, monkeypatch):
+    def refuse(*_):  # simulated, because administrators and Windows ignore the folder's own mode
+        raise PermissionError(13, "Permission denied")
     folder = tmp_path / "locked"
     folder.mkdir()
     redact(server, open_with_picker(server, monkeypatch, make(folder / "r.pdf")))
-    folder.chmod(0o500)
+    monkeypatch.setattr(app.redactor, "write_new", refuse)
     server("POST", "/api/save/pdf", "")
     s = server.settle()
-    folder.chmod(0o700)
     assert app.dialogs.BLOCKED in s["error"] and not s["saved"]

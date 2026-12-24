@@ -257,7 +257,7 @@ def test_13_the_secret_is_not_put_on_a_command_line(monkeypatch, tmp_path):
     assert launch.show("http://127.0.0.1:5/#topsecret")
     assert "topsecret" not in opened[0] and "topsecret" in (tmp_path / "open.html").read_text()
     if os.name != "nt":
-        assert (tmp_path / "open.html").stat().st_mode & 0o077 == 0
+        assert (os.name == "nt" or (tmp_path / "open.html").stat().st_mode & 0o077 == 0)
 
 
 @pytest.mark.parametrize("line", ["4821 maple grove st", "N4821 Maple Rd", "RR 2 Box 1417", "PSC 1234 Box 5678"])
@@ -380,7 +380,7 @@ def test_streets_with_small_words(line):
 
 def test_short_names_only_count_beside_the_rest_of_the_name():
     people = [redactor.Person("An Do", "x"), redactor.Person("Thi To Le", "y")]
-    assert hidden("If you do not have an account Do To the line to use", people=people) == ""
+    assert hidden("If you do not have an account, go to the line below. Do not use it. To add one, write.", people=people) == ""
     assert hidden("paid to AN DO and Thi To Le", people=people) == "AN DO Thi To Le"
     assert hidden("An | Do | 222-33-4444", people=people).startswith("222-33-4444") is False or \
         {"An", "Do"} <= set(hidden("An | Do | 222-33-4444", people=people).split())
@@ -398,3 +398,97 @@ def test_ssn_with_a_suffix():
 def test_refused_window_does_not_adopt_the_other_document():
     page = (Path(redactor.__file__).parent / "ui.html").read_text(encoding="utf-8")
     assert '"X-Doc": state.doc' not in page and '"X-Doc": showing' in page
+
+
+# Second review, before the first upload to GitHub
+
+def test_hidden_text_that_nearly_matches_what_is_printed_is_not_carried_over(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Client was divorces in spring", fontsize=12)
+    p.insert_text((40, 200), "Client was divorced in spring", fontsize=12, render_mode=3)
+    assert "divorced" not in text_of(result(doc, tmp_path))
+
+
+def test_short_name_in_a_sentence(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Amount paid to An today, on an even day", fontsize=12)
+    p.insert_text((40, 240), "An amount was carried forward", fontsize=12)
+    res = result(doc, tmp_path, [redactor.Person("An Do", "Taxpayer", False)])
+    text = text_of(res)
+    assert "to An" not in text and "on an even day" in text
+    assert any("everyday word" in q for _, q in res.questions)  # "An amount" is still there: a person decides
+
+
+@pytest.mark.parametrize("scan", [False, True])
+def test_listed_text_that_wraps_onto_the_next_line(tmp_path, scan):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Transfer sent from the account called Rainy Meadow", fontsize=12)
+    p.insert_text((40, 215), "Savings in March of this year", fontsize=12)
+    p.insert_text((40, 260), "Interest received by Juniper Holdings and", fontsize=12)
+    p.insert_text((40, 300), "Savings bonds stay readable", fontsize=12)
+    if scan:
+        pix = p.get_pixmap(dpi=200)
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_image(p.rect, pixmap=pix)
+    text = text_of(result(doc, tmp_path, literals=["Rainy Meadow Savings"]))
+    assert "Rainy" not in text and "Meadow" not in text and "Savings in" not in text
+    assert "March" in text and "Savings bonds" in text
+
+
+def test_two_saves_at_once_never_replace_each_other(tmp_path, monkeypatch):
+    real, raced = redactor.free_name, []
+
+    def slow(path):
+        dest = real(path)
+        if not raced:  # another run takes the name just after we looked
+            raced.append(dest)
+            dest.write_bytes(b"theirs")
+        return dest
+    monkeypatch.setattr(redactor, "free_name", slow)
+    mine = redactor.write_new(tmp_path / "Redacted_a.pdf", b"mine")
+    assert (tmp_path / "Redacted_a.pdf").read_bytes() == b"theirs" and mine.read_bytes() == b"mine"
+
+
+def test_pale_words_in_a_small_picture(tmp_path):
+    stamp = pymupdf.open()
+    s = stamp.new_page(width=70, height=16)
+    s.insert_text((3, 12), "222-33-4444", fontsize=11, color=(0.72, 0.72, 0.72))
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    at = pymupdf.Rect(40, 200, 110, 216)
+    p.insert_image(at, pixmap=s.get_pixmap(dpi=300))
+    assert dark(result(doc, tmp_path), at) > 0.4
+
+
+def test_program_on_the_old_port_is_not_taken_for_ours(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import launch
+    seen = []
+
+    class Imposter(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            seen.append(str(self.headers))
+            body = json.dumps({"phase": "choose", "version": redactor.__version__, "proof": "x"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+    fake = HTTPServer(("127.0.0.1", 0), Imposter)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    monkeypatch.setattr(launch, "RECORD", tmp_path / "server")
+    (tmp_path / "server").write_text(f"1\nhttp://127.0.0.1:{fake.server_port}/#our-secret\n")
+    assert launch.running() is None
+    fake.shutdown()
+    assert seen and "our-secret" not in "".join(seen)

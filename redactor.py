@@ -27,7 +27,6 @@ import unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
@@ -473,6 +472,10 @@ def name_hits(row: Row, people: list[Person]):
             u = norm(row.words[k].text)
             if u != t and who & (firsts.get(u, set()) | others.get(u, set())):
                 return {t: who}
+        # capitalised in the middle of a sentence, as in "paid to An today"
+        before = row.words[i - 1].text if i else ""
+        if row.words[i].text[:1].isupper() and before[:1].islower() and before[-1:].isalpha():
+            return {t: who}
         # alone in its own box, as in "First name | Last name"
         alone = not sides and any(c.isupper() for c in row.words[i].text)
         return {t: who} if alone else {}
@@ -522,6 +525,42 @@ def boxed_noise(row: Row) -> list[list[int]]:
         if len(re.findall(r"[|\[\]{}]", text)) >= 3 and re.search(r"\d", text):
             out.append(g)
     return out
+
+
+def wrapped(rows: list[Row], text: list[str]):
+    """Find words of the list that run on from the end of one line to the start of the next.
+    Yields the places as {row: word indexes}."""
+    def cell_ends(row: Row, i: int) -> bool:
+        return i + 1 == len(row.words) or row.words[i + 1].x0 - row.words[i].x1 > 1.8 * row.words[i].h
+
+    def follow(r: int, i: int, t: int) -> dict[int, list[int]] | None:
+        row, own = rows[r], []
+        while i < len(row.words):
+            word = norm(row.words[i].text).translate(FOLD)
+            if word and word != text[t]:
+                return None
+            own.append(i)
+            t += bool(word)
+            if t == len(text):
+                return {r: own}
+            if cell_ends(row, i):
+                break
+            i += 1
+        last = row.words[own[-1]]
+        for k in range(r + 1, min(r + 4, len(rows))):
+            if rows[k].y0 - row.y1 > 1.5 * last.h:
+                break
+            for j, w in enumerate(rows[k].words):
+                if w.x0 < last.x1 and norm(w.text) and (j == 0 or cell_ends(rows[k], j - 1)):
+                    if rest := follow(k, j, t):
+                        return {r: own} | rest
+        return None
+
+    if len(text) > 1:
+        for r, row in enumerate(rows):
+            for i, w in enumerate(row.words):
+                if norm(w.text).translate(FOLD) == text[0] and (found := follow(r, i, 0)) and len(found) > 1:
+                    yield found
 
 
 def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None = None,
@@ -580,6 +619,19 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
                 if labelled(r, idx, EIN_CONTEXT, column):
                     return "ein"
         return "number"
+
+    def split(text: str) -> list[str]:
+        return [n for t in text.split() if (n := norm(t).translate(FOLD))]
+
+    for lit in profile.literals:
+        for found in wrapped(rows, split(lit)):
+            for r, idx in found.items():
+                add("custom", r, idx)
+    for p in profile.people:
+        label = entity_label(p) if p.entity else " ".join(map(mask, p.name.split())) if p.letters else p.label
+        for found in wrapped(rows, [k for k, _ in entity_words(p.name)] if p.entity else split(p.name)):
+            for r, idx in found.items():
+                add("name", r, idx, label=label)
 
     for r, row in enumerate(rows):
         for lit in profile.literals:
@@ -860,7 +912,7 @@ class PageState:
                     if (o.x0 <= mx <= o.x1 and o.y0 - 2 <= my <= o.y1 + 2)
                     or (w.x0 <= (o.x0 + o.x1) / 2 <= w.x1 and w.y0 <= (o.y0 + o.y1) / 2 <= w.y1)]
             read = "".join(norm(o.text).translate(FOLD) for o in sorted(here, key=lambda o: o.x0))
-            return bool(text and read) and (text in read or SequenceMatcher(None, text, read).ratio() >= 0.8)
+            return bool(text) and text in read  # nearly alike is not enough: hidden text can differ by a letter
 
         native = [w for w in self.native
                   if not any(w.rect.intersects(r) for r in by_hand) and not covered(w, burned) and seen(w)]
@@ -956,9 +1008,12 @@ class Document:
         return out
 
     def has_pictures(self, n: int) -> bool:
+        """Is anything here that could hold words the PDF does not know as text? That is any
+        image bigger than a check mark, and drawings with enough curves to be letters."""
         page = self.doc[n]
-        area = sum(abs(pymupdf.Rect(i["bbox"]).get_area()) for i in page.get_image_info())
-        return area > 0.004 * abs(page.rect.get_area())
+        if any(min(r.width, r.height) > 6 for i in page.get_image_info() if (r := pymupdf.Rect(i["bbox"]))):
+            return True
+        return sum(item[0] == "c" for d in page.get_cdrawings() for item in d["items"]) > 60
 
     def native_words(self, n: int) -> list[Word]:
         page = self.doc[n]
@@ -1600,7 +1655,7 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
             out.append((n, "Could not be read, so the whole page is blacked out."))
             continue
         if p.pictures:
-            what = "is a scan" if len(p.native) < 20 else "includes a picture or scan"
+            what = "is a scan" if len(p.native) < 20 else "includes a picture, scan or drawing"
             out.append((n, f"This page {what}. Handwriting, stamps and very faint text are not recognised, "
                            "so look for any that are still visible."))
         words = [w.conf for w in p.ocr if len(w.text) > 2]
@@ -1617,6 +1672,10 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
             shown_as = name.replace("identity protection pin", "Identity Protection PIN")
             out.append((n, f'"{shown_as[0].upper() + shown_as[1:]}" is printed here, but nothing was hidden '
                            "beside it. Is it blank?"))
+        everyday = {norm(t) for x in profile.people if not x.entity for t in x.name.split()} & FUNCTION_WORDS
+        if any(norm(w.text) in everyday and w.text[:1].isupper() for w in p.visible):
+            out.append((n, "A short name on your list is also an everyday word, such as An or Do. "
+                           "It is still printed here. Is it the name?"))
         if any(f.kind == "signature" for f in p.findings):
             out.append((n, "Signature areas are hidden by position. Does each black box cover the whole signature?"))
     return out
@@ -1751,6 +1810,22 @@ def free_name(path: Path) -> Path:
     return dest
 
 
+def write_new(path: Path, data: bytes) -> Path:
+    """Save under the first free name, never over a file another run saved a moment ago."""
+    while True:
+        dest = free_name(path)
+        try:
+            os.close(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))  # claim the name
+        except FileExistsError:
+            continue
+        try:
+            write_private(dest, data)
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+        return dest
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # a file name the console cannot show must not stop the run
         if hasattr(stream, "reconfigure"):
@@ -1826,8 +1901,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         out_dir.mkdir(parents=True, exist_ok=True)
         wanted = out_dir / redacted_name(f.stem, profile)
-        dest = free_name(wanted)
-        write_private(dest, res.data)
+        dest = write_new(wanted, res.data)
         print("  Hidden:")
         for n in sorted({i.page for i in res.items}):
             kinds = Counter(i.kind for i in res.items if i.page == n)

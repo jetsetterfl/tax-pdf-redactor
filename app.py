@@ -109,11 +109,12 @@ class Session:
             data = redactor.report_text(self.save_name, self.result).encode()
         # Replace only what this window saved. Anything else there may be another person's.
         wanted, mine = dest, self.outputs.get(what)
-        dest = mine if mine and mine.parent == dest.parent and mine.stem.startswith(dest.stem) \
-            else redactor.free_name(dest)
-        replaced = dest == mine
+        replaced = bool(mine and mine.parent == dest.parent and mine.stem.startswith(dest.stem))
         try:
-            redactor.write_private(dest, data)
+            if replaced:
+                redactor.write_private(dest := mine, data)
+            else:
+                dest = redactor.write_new(dest, data)
             self.outputs[what] = dest
         except PermissionError:
             raise
@@ -211,7 +212,7 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
             if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}:
                 self.reply(403)
                 return False
-            if self.path == "/" and self.command == "GET":
+            if self.command == "GET" and (self.path == "/" or self.path.startswith("/api/hello/")):
                 return True
             if not hmac.compare_digest(self.headers.get("X-Redactor-Key", "").encode(), token.encode()):
                 self.reply(403)
@@ -231,6 +232,9 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                 html = PAGE.read_text(encoding="utf-8").replace("{{nonce}}", nonce)
                 self.reply(200, html.encode(), "text/html; charset=utf-8",
                            [("Content-Security-Policy", csp)])
+            elif self.path.startswith("/api/hello/"):  # prove who we are without the secret being sent
+                asked = self.path.rsplit("/", 1)[1]
+                self.json({"proof": hmac.new(token.encode(), asked.encode(), "sha256").hexdigest()})
             elif self.path == "/api/state":
                 self.json(session.state())
             elif self.path == "/api/pdf" and session.result:

@@ -390,6 +390,8 @@ let listChanged = false;
 $("list").addEventListener("input", () => { listChanged = true; });
 $("list").addEventListener("click", e => { if (e.target.textContent === "Remove") listChanged = true; });
 $("toResult").addEventListener("click", () => { if (listChanged) pending(); });
+// Boxes and list changes live only in this page until they are applied.
+addEventListener("beforeunload", e => { if (listChanged || !$("again").hidden) e.preventDefault(); });
 function drawBox(canvas, n, b, fresh) {
   const e = el("div", {className: "box"});
   const place = () => Object.assign(e.style, {left: b[0] * 100 + "%", top: b[1] * 100 + "%", width: (b[2] - b[0]) * 100 + "%", height: (b[3] - b[1]) * 100 + "%"});

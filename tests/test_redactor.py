@@ -1,6 +1,7 @@
 """End-to-end tests. Every person, number and address here is invented."""
 import re
 import subprocess
+import os
 import sys
 from pathlib import Path
 
@@ -126,7 +127,7 @@ def test_nothing_carried_over_from_original_file(tmp_path):
     blob = b"".join(doc.xref_stream(x) or b"" for x in range(1, doc.xref_length())
                     if doc.xref_is_stream(x))
     assert b"123-45-6789" not in blob and b"Fakename" not in blob
-    assert out.stat().st_mode & 0o077 == 0
+    assert (os.name == "nt" or out.stat().st_mode & 0o077 == 0)
 
 
 def test_signature_is_blacked_out(tmp_path):
