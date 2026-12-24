@@ -629,3 +629,33 @@ def test_dashed_account_number_is_found_again_elsewhere(tmp_path):
     q.insert_text((40, 200), "Moved out of AB-12345 in March, leaving 12,345 and 123.45", fontsize=12)
     text = text_of(result(doc, tmp_path))
     assert "AB-12345" not in text and "12,345" in text and "123.45" in text
+
+
+def test_account_number_written_like_an_ssn():
+    assert kinds("Account number 123-45-6789")["123-45-6789"] == ("account", "[ACCOUNT]")
+    assert kinds("Your SSN 123-45-6789")["123-45-6789"][1] == "XXX-XX-6789"
+    assert kinds("Account number 5551234567 | SSN 123-45-6789")["123-45-6789"][0] == "ssn"
+
+
+def test_closing_a_return_forgets_its_words():
+    import app
+    redactor.norm("Okonkwo")
+    app.Session().reset()
+    assert redactor.norm.cache_info().currsize == 0
+
+
+def test_leaving_account_numbers_visible_does_not_show_other_numbers():
+    keep = {"account"}
+    assert kinds("SSN of account holder 222334444", keep=keep)["222334444"][0] == "ssn"
+    assert kinds("Account number 123-45-6789", keep=keep)["123-45-6789"][0] == "ssn"
+    found = kinds("Account address 62704-1234 and 45402-9876", keep=keep)
+    assert {found["62704-1234"][0], found["45402-9876"][0]} == {"zip4"}
+
+
+@pytest.mark.parametrize("label", ["B_Corporation\u2019s", "|Corporation\u2019s", "B1_Corporation\u2019s"])
+def test_box_letter_or_line_stuck_to_a_label(label):
+    words = lay(f"{label} name, address, city, state, and ZIP code", "Juniper & Vale Holdings, LLC", "4821 Broadway")
+    for w in words:
+        w.conf, w.ocr = 90, True
+    people, _ = redactor.find_people(redactor.make_rows(words))
+    assert ("Business", "Juniper & Vale Holdings, LLC") in people

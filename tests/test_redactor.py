@@ -153,6 +153,7 @@ def test_fillable_form_values_and_notes(tmp_path):
     w.field_name, w.field_type = "f1", pymupdf.PDF_WIDGET_TYPE_TEXT
     w.rect, w.field_value = pymupdf.Rect(40, 600, 200, 620), "222-33-4444"
     page.add_widget(w)
+    page.insert_text((40, 592), "Social security number", fontsize=8)
     page.add_freetext_annot(pymupdf.Rect(40, 640, 250, 660), "call 555-222-3333")
     src = tmp_path / "form.pdf"
     doc.save(src)

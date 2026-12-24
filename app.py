@@ -39,6 +39,7 @@ class Session:
         self.reset()
 
     def reset(self):
+        redactor.norm.cache_clear()  # it remembers words of the last return
         self.phase, self.message, self.error, self.locked = "empty", "", "", False
         self.name, self.raw = "", b""
         self.src = self.pages = self.draft = None

@@ -1,5 +1,6 @@
 """Download blank IRS forms for tests/test_irs_forms.py. They are public, and stay out of Git."""
 import hashlib
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -23,13 +24,23 @@ FOLDER = Path(__file__).resolve().parent.parent / "tests" / "irs_forms"
 
 if __name__ == "__main__":
     FOLDER.mkdir(exist_ok=True)
-    for name, known in FORMS.items():
+    problems = []
+    for name, known in FORMS.items():  # one that fails must not stop the others
         address = f"https://www.irs.gov/pub/irs-pdf/{name}.pdf"
         request = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(request, timeout=60) as r:
-            data = r.read()
+        try:
+            with urllib.request.urlopen(request, timeout=60) as r:
+                data = r.read()
+        except OSError as e:
+            problems.append(f"{address} could not be downloaded ({e}). Its tests will be skipped.")
+            continue
         if hashlib.sha256(data).hexdigest() != known:
-            sys.exit(f"The IRS has changed {address}. Check the box numbers in tests/test_irs_forms.py, "
-                     "then update the SHA-256 here.")
+            problems.append(f"The IRS has changed {address}. Its tests will be skipped. Check the box numbers in "
+                            "tests/test_irs_forms.py, then update the SHA-256 here.")
+            continue
         (FOLDER / f"{name}.pdf").write_bytes(data)
         print(f"{name}.pdf  {len(data) // 1024} KB")
+    if problems:
+        for p in problems:
+            print(f"::warning::{p}" if os.environ.get("GITHUB_ACTIONS") else p)
+        sys.exit(1)

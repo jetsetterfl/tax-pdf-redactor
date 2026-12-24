@@ -120,6 +120,8 @@ DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212\u00ad", "-------")
 def clean(w: Word) -> str:
     """Word text for matching: plain dashes, and common OCR digit mix-ups undone."""
     t = w.text.translate(DASHES).replace("\u00a0", " ")
+    if w.ocr:  # a line of the form read as part of the word: "B_Corporation's", "|Name"
+        t = re.sub(r"^(?:[A-Za-z]\d?)?[_|]+(?=[A-Za-z]{2})", lambda m: re.sub(r"[_|]", " ", m[0]), t)
     if w.ocr and len(t) >= 3 and sum(c.isdigit() for c in t) * 2 >= len(t):
         t = t.translate(OCR_DIGITS)
     return t
@@ -625,6 +627,8 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
             for column in (False, True):
                 near = {kind: at for kind, context in (("account", ACCOUNT_CONTEXT), ("ssn", SSN_CONTEXT), ("ein", EIN_CONTEXT))
                         if (at := labelled(r, idx, context, column))}
+                # Where two labels fit, never pick a kind that was chosen to stay visible.
+                near = {kind: at for kind, at in near.items() if kind not in keep} or near
                 if near:
                     return max(near, key=near.get)
         return "number"
@@ -680,9 +684,11 @@ def detect(words: list[Word], profile: Profile, *, seeds: dict[str, str] | None 
                     continue
                 if kind == "ein" and "-" not in m[0] and not labelled(r, idx, EIN_CONTEXT):
                     continue
-                if kind == "zip4" and number_kind(r, idx, m[0]) != "number":
-                    kind = "account"  # an account number can be written like a ZIP+4
-                add(number_kind(r, idx, m[0]) if kind == "number" else kind, r, idx, m[0])
+                # An account number can be written like a ZIP+4 or an SSN, which would show part of it.
+                sort = number_kind(r, idx, m[0]) if kind in {"number", "zip4", "ssn"} else kind
+                if kind in {"zip4", "ssn"} and (sort != "account" or "account" in keep):
+                    sort = kind
+                add(sort, r, idx, m[0])
         for idx, tok in row.tokens():
             if len(idx) >= 7:  # one digit per box
                 add(number_kind(r, idx, tok), r, idx, tok)

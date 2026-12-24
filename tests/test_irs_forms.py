@@ -15,9 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import redactor  # noqa: E402
 
 FORMS = Path(os.environ.get("TAX_PDF_REDACTOR_IRS_FORMS") or Path(__file__).resolve().parent / "irs_forms")
-FILES = ["f1040", "f1040sb", "f1040sc", "f1040se", "f8879", "f1065", "f1065sk1", "f1120s", "f1120ssk", "f1120", "f1041",
-         "f1041sk1", "fw2"]
-pytestmark = pytest.mark.skipif(not all((FORMS / f"{f}.pdf").exists() for f in FILES), reason="run tools/get_irs_forms.py first")
+have = {p.stem for p in FORMS.glob("*.pdf")}
 
 FIRM = "Juniper & Vale Holdings, LLC"
 FIRM_BOX = f"{FIRM}\n4821 Broadway Suite 300\nSpringfield, IL 62704"
@@ -148,7 +146,8 @@ def black(page, rect):
 
 
 @pytest.mark.parametrize("how", ["typed", "typed, no commas", "scan 300", "scan 200"])
-@pytest.mark.parametrize("form", list(PRIVATE))
+@pytest.mark.parametrize("form", [pytest.param(f, marks=pytest.mark.skipif(
+    f not in have, reason="run tools/get_irs_forms.py first")) for f in PRIVATE])
 def test_official_form(form, how):
     doc, private, visible = fill(form, commas="no commas" not in how)
     if how.startswith("scan"):
