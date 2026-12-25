@@ -244,3 +244,20 @@ def test_original_pages_need_the_secret(server, tmp_path):
     server("POST", "/api/open", make(tmp_path / "r.pdf").read_bytes(), X_Name="r.pdf")
     server.settle()
     assert server("GET", "/api/original/0", X_Redactor_Key="wrong")[0] == 403
+
+
+def test_closing_while_a_file_is_being_opened_is_not_forgotten(monkeypatch):
+    s = app.Session()
+    s.start(lambda: time.sleep(2))
+    calls, reset = [], s.reset
+
+    def slow_reset():
+        if not calls:  # the close arrives in the middle of opening
+            calls.append(1)
+            threading.Thread(target=s.stop, kwargs={"close": True}).start()
+            time.sleep(.1)
+        reset()
+    s.reset = slow_reset
+    monkeypatch.setattr(s, "read", lambda password: (time.sleep(.2), s.log("reading")))
+    with pytest.raises(app.Stopped):
+        s.open(b"x", "r.pdf")

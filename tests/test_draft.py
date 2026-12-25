@@ -384,3 +384,13 @@ def test_surnames_that_are_also_form_words():
     assert redactor.split_couple(words("Ben & Mary Post")) == ["Ben Post", "Mary Post"]
     for label in ("Street", "Street Address", "City Town", "Post Office Address", "Home Address", "Foreign Country Name"):
         assert redactor.person_name(words(label), labelled=True) is None and not redactor.split_couple(words(label)), label
+
+
+def test_names_typed_in_small_letters():
+    d = drafted(lambda p: top(p, "marisol t", "okonkwo", "Ann", "berg"))
+    assert [n for _, n in d.people] == ["marisol t okonkwo", "Ann berg"], d.people
+    words = lambda s: [redactor.Word(60 * i, 0, 60 * i + 50, 10, t) for i, t in enumerate(s.split())]
+    assert redactor.split_couple(words("marisol okonkwo")) == ["marisol okonkwo"]
+    assert redactor.split_couple(words("Royalty Holding Berg")) == ["Royalty Holding Berg"]
+    for label in ("see attached", "if joint return", "print or type", "and middle initial", "passive activity", "Passive Activity TypeOther"):
+        assert not redactor.split_couple(words(label)), label

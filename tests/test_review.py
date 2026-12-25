@@ -897,6 +897,7 @@ def test_people_who_differ_only_in_the_middle_are_both_listed():
         return [n for _, n in redactor.make_draft([[table_of(*lines)]]).people]
     assert names("John Alan Smith", "John Brian Smith") == ["John Alan Smith", "John Brian Smith"]
     assert names("John Smith", "John Alan Smith", "John A Smith") == ["John Alan Smith"]
+    assert names("John Alan B Smith", "John A Brian Smith") == ["John Alan B Smith", "John A Brian Smith"]
     assert names("John A Smith", "John B Smith") == ["John A Smith", "John B Smith"]
 
 

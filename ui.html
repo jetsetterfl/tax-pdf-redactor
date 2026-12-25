@@ -78,6 +78,7 @@ section.part{margin-top:1.5rem}
 #settings{margin-top:.6rem}
 #original{display:flex;flex-direction:column;min-width:0;min-height:0}
 .spot{position:absolute;background:rgba(255,225,77,.5);mix-blend-mode:multiply;pointer-events:none}
+.spot.see{background:none;outline:3px dashed var(--pen);outline-offset:2px}
 .spot.on{background:rgba(255,225,77,.95);outline:3px solid var(--pen);outline-offset:2px}
 .look{background:var(--mark);padding:.7rem 1rem;margin:1.2rem 0;max-width:none}
 .checks{columns:12rem;margin-top:.6rem}
@@ -217,7 +218,7 @@ td .quiet{padding:0 .5rem 0 0;min-width:24px;min-height:24px;text-align:left}
         <span class="where" id="peekWhere" role="status"></span>
         <button class="quiet" id="peekPrev">Previous</button>
         <button class="quiet" id="peekNext">Next</button>
-        <span class="soft">Yellow will be hidden</span>
+        <span class="soft">Yellow will be hidden. A dashed outline stays visible</span>
         <span class="zoom"><button class="quiet" id="peekOut">Smaller</button><button class="quiet" id="peekIn">Larger</button></span>
       </div>
       <div class="scroller" id="peek" tabindex="0" role="region" aria-label="Your return, before redaction"></div>
@@ -367,7 +368,7 @@ async function opening(path, options) {
   const ok = await send(path, options);
   $("lock").hidden = !state.locked;
   if (state.locked) { $("password").value = ""; $("password").focus(); }
-  if (ok && !state.cancelled) { showing = state.doc; boxes = {}; appliedBody = ""; seen = new Map(); at = 0; fillList(); show("list"); }
+  if (ok && !state.cancelled) { showing = state.doc; boxes = {}; appliedBody = ""; seen = new Map(); at = 0; fillList(); startBody = JSON.stringify(request()); show("list"); }
 }
 const open = file => file && opening("/api/open", {body: file, headers: {"X-Name": encodeURIComponent(file.name)}});
 // Use the computer's own file window, so the result can be saved beside the original
@@ -489,7 +490,7 @@ function select(li, turn = true) {
   if (turn && pages.length && !pages.includes(peekAt)) peek(pages[0], true); else { drawSpots(); if (turn) toSpot(); }
 }
 function toSpot() {
-  const m = $("peek").querySelector(".spot.on"), p = $("peek");
+  const m = $("peek").querySelector(".spot.on,.spot.see"), p = $("peek");
   if (!m) return;
   const a = m.getBoundingClientRect(), b = p.getBoundingClientRect();
   if (a.top < b.top || a.bottom > b.bottom || a.left < b.left || a.right > b.right)
@@ -499,12 +500,15 @@ function drawSpots() {
   const canvas = $("peek").firstChild;
   if (!canvas || !state.draft) return;
   canvas.querySelectorAll(".spot").forEach(e => e.remove());
-  const put = (spots, on) => { for (const [page, x0, y0, x1, y1] of spots || []) if (page === peekAt + 1) {
-    const e = el("div", {className: on ? "spot on" : "spot"});
+  const put = (spots, kind) => { for (const [page, x0, y0, x1, y1] of spots || []) if (page === peekAt + 1) {
+    const e = el("div", {className: `spot ${kind}`});
     Object.assign(e.style, {left: x0 * 100 + "%", top: y0 * 100 + "%", width: (x1 - x0) * 100 + "%", height: (y1 - y0) * 100 + "%"}); canvas.append(e); } };
   const off = new Set([...$("kinds").querySelectorAll("input:not(:checked)")].map(i => i.value));
-  for (const f of state.draft.found) if (!off.has(f.kind)) put(f.spots, false);
-  for (const li of listItems()) if (li === chosen || !li.closest("#orgs") || li.querySelector("input").checked) put(li.spots, li === chosen);
+  for (const f of state.draft.found) if (!off.has(f.kind)) put(f.spots, "");
+  for (const li of listItems()) {
+    const hides = !li.closest("#orgs") || li.querySelector("input").checked;
+    if (hides) put(li.spots, li === chosen ? "on" : ""); else if (li === chosen) put(li.spots, "see");  // outlined only: it stays visible
+  }
 }
 async function peek(n, find = false) {
   const size = state.draft.sizes[n], total = state.draft.sizes.length, img = el("img", {alt: `Page ${n + 1} of your return`, draggable: false});
@@ -579,6 +583,7 @@ $("redact").onclick = redact;
 $("again").onclick = redact;
 
 // Result: one page at a time
+let startBody = "";  // the list as first drafted, so edits are not lost without a warning
 let appliedBody = "", at = 0, zoom = 1, seen = new Map(), dismissed = new Set(), pictures = new Map();
 const isSeen = n => seen.get(n) === state.result.marks[n];  // a page that changed must be looked at again
 function dropPictures(kind = "") {
@@ -741,7 +746,8 @@ for (const th of document.querySelectorAll("th"))
   };
 
 // Boxes drawn by hand, stored as fractions of the page
-addEventListener("beforeunload", e => { if (state.result && appliedBody && waiting().any) e.preventDefault(); });
+const changed = () => appliedBody ? waiting().any : view !== "choose" && startBody && JSON.stringify(request()) !== startBody;
+addEventListener("beforeunload", e => { if (state.draft && changed()) e.preventDefault(); });
 function drawBox(canvas, b) {
   const e = el("div", {className: "box"});
   const place = () => Object.assign(e.style, {left: b[0] * 100 + "%", top: b[1] * 100 + "%", width: (b[2] - b[0]) * 100 + "%", height: (b[3] - b[1]) * 100 + "%"});
@@ -813,6 +819,7 @@ $("edit").onclick = () => show("list");
   if (!state.draft) return;
   showing = state.doc;
   fillList();
+  startBody = JSON.stringify(request());
   const last = state.last;
   if (last) {
     for (const id of ["people", "businesses", "texts"]) $(id).replaceChildren();

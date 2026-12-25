@@ -1266,11 +1266,25 @@ def is_heading(tokens: list[str]) -> bool:
     return 2 * sum(map(heading_word, real)) > len(real)
 
 
+def typed_small(words: list[Word]) -> bool:
+    """A name typed without capitals, "marisol okonkwo", rather than words of the form."""
+    toks = []
+    for w in words:
+        t = w.text.strip("|[](){}:;,.*_\u2014-")
+        if any(c.isdigit() for c in t):
+            break
+        if t:
+            toks.append(t)
+    return (0 < len(toks) <= 4 and any(t[:1].islower() for t in toks) and any(len(t) > 2 for t in toks)
+            and all(re.fullmatch(r"[^\W\d_]+(?:['\u2019-][^\W\d_]+)*", t) and (len(t) != 2 or t.lower() in PARTICLES)
+                    and t.lower() not in FORM_WORDS | FUNCTION_WORDS and not heading_word(t) for t in toks))
+
+
 def person_name(words: list[Word], labelled: bool = False, named: bool = False) -> str | None:
     """The words as a person's name, or None if they do not look like one. `labelled` means they
     stand in a box for a first or last name, where a heading is not expected, and `named` that
     they stand in a box for a whole name."""
-    toks, cut = [], False
+    toks, cut, small = [], False, (labelled or named) and typed_small(words)
     for n, w in enumerate(words):
         t = w.text.strip("|[](){}:;,.*_\u2014-")
         if toks and t.lower() in TITLES:
@@ -1285,7 +1299,7 @@ def person_name(words: list[Word], labelled: bool = False, named: bool = False) 
                 cut = True  # "Marisol Okonkwo Total Income": the next column after a complete name
                 break
             return None
-        if t.lower() in PARTICLES or (t[:1].isupper() and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
+        if t.lower() in PARTICLES or ((t[:1].isupper() or small) and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
             toks.append(t)
     if not labelled:
         # Several heading words after a name that is already complete are the next column.
@@ -1294,7 +1308,8 @@ def person_name(words: list[Word], labelled: bool = False, named: bool = False) 
             end -= 1
         if len(toks) - end > (0 if cut else 1) and sum(len(t) > 1 for t in toks[:end]) > 1:
             toks = toks[:end]
-        if is_heading(toks):
+        # In a box for a name, one ordinary word is enough to make it a name.
+        if is_heading(toks) and not (named and any(len(t) > 1 and not heading_word(t) for t in toks)):
             return None
     return " ".join(toks) if any(len(t) > 1 for t in toks) and len(toks) <= 6 else None
 
@@ -1395,7 +1410,7 @@ def name_lines(rows: list[Row], r: int, x0: float, x1: float, block: bool) -> li
     for line, words in beneath(rows, r, x0, x1, 64 if block else 32):
         words = one_cell(words)
         text = " ".join(w.text for w in words).strip("|[] ")
-        if not out and is_form_text(words):
+        if not out and is_form_text(words) and not typed_small(words):
             continue
         if out and (re.match(r"\d|P\.? ?O\b", text) or CITY_LINE.search(text) or line.y0 - bottom > 1.5 * words[0].h):
             break
@@ -1458,7 +1473,7 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                 if re.search(r"name of (?:pr|the designated|designated)", m[0], re.I):
                     # This one is also filled in beside the label, on the same line.
                     beside = [w for w in row.words[phrase_end(row, own[-1]) + 1:]][:4]
-                    if beside and not is_form_text(beside) and split_couple(beside):
+                    if beside and (typed_small(beside) or not is_form_text(beside)) and split_couple(beside):
                         people += [("Person", n) for n in split_couple(beside)]
                         continue
                 i = phrase_start(row, own[0])
@@ -1565,8 +1580,7 @@ def adds_nothing(name: str, to: str) -> bool:
 def one_person(a: str, b: str) -> bool:
     """Can two names with the same first and last name be one person? "John A Smith" can be "John Alan
     Smith" or "John Smith", but "John Brian Smith" is someone else."""
-    return adds_nothing(a, b) or adds_nothing(b, a) or all(
-        alike(x, y) or min(len(x), len(y)) == 1 and x[0] == y[0] for x, y in zip(middles(a), middles(b)))
+    return adds_nothing(a, b) or adds_nothing(b, a)
 
 
 def entity_key(name: str) -> tuple[str, str]:

@@ -124,9 +124,10 @@ class Session:
         self.open(path.read_bytes(), path.name, path.parent)
 
     def open(self, data: bytes, name: str, folder: Path | None = None):
-        if self.stopping:
-            raise Stopped
-        self.reset()
+        with self.lock:  # a close that arrives now must not be forgotten by the reset
+            if self.stopping:
+                raise Stopped
+            self.reset()
         self.raw, self.name, self.folder, self.doc = data, name, folder, secrets.token_hex(8)
         self.read("")
 
