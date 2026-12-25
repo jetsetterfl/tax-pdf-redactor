@@ -538,7 +538,7 @@ def boxed_noise(row: Row) -> list[list[int]]:
         # Check boxes on Form 1040 look alike: "[1 Single []". Only these exact words count, because
         # boxed digits are also read as letters: "(o[2]1 [oo Jofo[2]1".
         words = {t.lower() for i in g for t in re.findall(r"[A-Za-z]+", row.words[i].text)}
-        if len(re.findall(r"[|\[\]{}]", text)) >= 3 and digits and not (digits < 3 and words & CHECK_BOX_WORDS):
+        if len(re.findall(r"[|\[\]{}]", text)) >= 3 and digits and not (digits < 4 and words & CHECK_BOX_WORDS):
             out.append(g)
     return out
 

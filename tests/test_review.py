@@ -847,7 +847,7 @@ def test_name_missing_from_an_older_list_is_mentioned(tmp_path):
 
 def test_official_1040_details():
     """Seen on the real Form 1040 while making the demo."""
-    words = lay("[1 Single [] Married", "4 [2 PSO 3[]")
+    words = lay("[1 Single [] Married", "4 [2 PSO 3[]", "2C]pso 3 3[]")
     for w in words:
         w.conf, w.ocr = 90, True
     assert redactor.detect(words, redactor.Profile([ME], [])) == []
