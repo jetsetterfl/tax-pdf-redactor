@@ -1015,5 +1015,7 @@ def test_every_place_to_sign_is_still_blacked_out():
               "Taxpayer signature", "Taxpayer or spouse signature (both must sign if this is a joint return)",
               "authorized signature", "taxpayer signature  date", "signature of taxpayer", "Electronic signature",
               "Name  Signature  Date", "Sign Here  Signature of fiduciary or officer representing fiduciary",
-              "Enter the date beside your signature", "Signature (authorized officer)  Date", "X  signature"]
+              "Enter the date beside your signature", "Signature (authorized officer)  Date",
+              "Signature  Authorization number  Date", "signature of taxpayer or authorized representative",
+              "signature if joint return both must sign", "X  signature"]
     assert signing_places(places) == places

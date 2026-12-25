@@ -1369,7 +1369,8 @@ def mentions_signature(row: Row, own: list[int]) -> bool:
     if len(own) > 1:
         return False  # "Your signature", "Preparer's signature"
     i, words = own[0], row.words
-    after = " ".join(norm(w.text) for w in words[i + 1:i + 4])
+    end = phrase_end(row, i)  # what follows in the next box says nothing about this one
+    after = " ".join(norm(w.text) for w in words[i + 1:min(i + 4, end + 1)])
     if re.match(r"(?:or (?:other )?)?authori(?:ty|ties|[sz]ations?)\b", after):  # to use an account, or to file for someone
         return True
     if not words[i].text.strip("([|_")[:1].islower():
@@ -1378,7 +1379,7 @@ def mentions_signature(row: Row, own: list[int]) -> bool:
     if before in {"a", "the", "my", "or", "and", "as", "by", "of", "for", "electronic", "handwritten"}:
         return True
     # A line of running text can also start with the word, when the sentence began on the line above.
-    return not before and phrase_end(row, i) - i > 3
+    return not before and end - i > 3 and not re.match(r"(?:of|if|and date)\b", after)
 
 
 def phrase_end(row: Row, i: int) -> int:
