@@ -1211,7 +1211,8 @@ tax than the this to town trust united wages your zip relationship daughter son 
 phone identifying partner partners partnership shareholder beneficiary officer entity individual fiduciary
 percent percentage time devoted stock owned line schedule part item instructions corporation representative
 """.split())
-# Headings of statements and worksheets. Words that are also surnames, such as Price, Gross or Key, are left out.
+# Headings of statements and worksheets. Words that are also surnames, such as Price, Gross or Key, are
+# left out, and one of these words alone never rules out a name: "Royalty Jones".
 HEADING_WORDS = set("""
 accelerated account accounts accrual accrued accumulated active activities activity additional additions adjusted
 adjustment adjustments allocable allocated allocation allowable allowed alternative amortization amounts analysis
@@ -1233,6 +1234,7 @@ sections securities separately sequence service services short-term long-term st
 subchapter subtotal summary supplemental suspended tangible tax-exempt taxable taxes taxpayer total totals trade
 transaction transactions type types unadjusted unallowed undistributed unrealized unrecaptured unreimbursed
 unrelated unused vehicle was were withheld withholding worksheet worksheets year years yes
+class estate item items net real
 """.split())
 TITLES = {"trustee", "executor", "executrix", "administrator", "fiduciary", "president", "secretary", "treasurer",
           "owner", "manager", "member", "cpa", "esq", "ea", "ceo", "cfo", "director"}
@@ -1248,8 +1250,23 @@ class Draft:
     found: list[tuple[int, Finding]] = field(default_factory=list)  # page index and what its own shape or label gives away
 
 
-def person_name(words: list[Word]) -> str | None:
-    """The words as a person's name, or None if they do not look like one."""
+def heading_word(token: str) -> bool:
+    if token.lower() in HEADING_WORDS:
+        return True
+    # Some programs print headings with the spaces lost: "TypeNot"
+    parts = re.findall(r"[A-Z][a-z]+", token)
+    return len(parts) > 1 and "".join(parts) == token and all(p.lower() in HEADING_WORDS for p in parts)
+
+
+def is_heading(tokens: list[str]) -> bool:
+    """Mostly words from headings, such as "Passive Activity Type"."""
+    real = [t for t in tokens if len(t) > 1]
+    return 2 * sum(map(heading_word, real)) > len(real)
+
+
+def person_name(words: list[Word], labelled: bool = False) -> str | None:
+    """The words as a person's name, or None if they do not look like one. `labelled` means they
+    stand in a box for a first or last name, where a heading is not expected."""
     toks = []
     for w in words:
         t = w.text.strip("|[](){}:;,.*_\u2014-")
@@ -1257,16 +1274,19 @@ def person_name(words: list[Word]) -> str | None:
             break
         if len(t) > 1 and any(c.isdigit() for c in t):
             break  # an SSN or amount: the name has ended
-        # Some programs print headings with the spaces lost: "TypeNot"
-        parts = {t.lower(), *(x.lower() for x in re.findall(r"[A-Z][a-z]+", t))}
         if t.lower() in FORM_WORDS:
-            return None
-        if parts & HEADING_WORDS:
-            if sum(len(x) > 1 for x in toks) > 1:
-                break  # a heading beside a name that is already complete
             return None
         if t.lower() in PARTICLES or (t[:1].isupper() and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
             toks.append(t)
+    if not labelled:
+        # Several heading words after a name that is already complete are the next column.
+        end = len(toks)
+        while end and heading_word(toks[end - 1]):
+            end -= 1
+        if len(toks) - end > 1 and sum(len(t) > 1 for t in toks[:end]) > 1:
+            toks = toks[:end]
+        if is_heading(toks):
+            return None
     return " ".join(toks) if any(len(t) > 1 for t in toks) and len(toks) <= 6 else None
 
 
@@ -1406,7 +1426,7 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                 for line, words in beneath(rows, r, left - 8, right, 120):
                     if line.y0 - bottom > 20:
                         break
-                    name = person_name(words)
+                    name = person_name(words, labelled=True)
                     if name:
                         people.append(("Dependent", name))
                         bottom = line.y1
@@ -1415,7 +1435,7 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
             else:
                 role = "Taxpayer" if who.startswith("your") else "Spouse" if who else "Person"
                 for _, words in beneath(rows, r, left - 14, right, 20):
-                    name = person_name(words)
+                    name = person_name(words, labelled=True)
                     if name:
                         people.append((role, name))
                     break
@@ -1461,6 +1481,8 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                     break
                 bottom, words = line.y1, one_cell(words)
                 text = " ".join(w.text for w in words).strip("|[] ")
+                if is_heading(re.findall(r"[^\W\d_]+", text)):
+                    continue  # more headings: the names can still follow
                 if not is_form_text(words) and looks_like_business(text):
                     people.append(("Business", text))
                 elif not is_form_text(words) and (name := person_name(words)) and " " in name:
@@ -1509,7 +1531,7 @@ def dependents_in_columns(rows: list[Row], r: int, label_end: int) -> list[str]:
     names = []
     for f in firsts:
         near = [c for c in lasts if abs(c[0].x0 - f[0].x0) < 45]
-        name = person_name(f + min(near, key=lambda c: abs(c[0].x0 - f[0].x0), default=[]))
+        name = person_name(f + min(near, key=lambda c: abs(c[0].x0 - f[0].x0), default=[]), labelled=True)
         if name:
             names.append(name)
     return names

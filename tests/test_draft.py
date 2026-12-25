@@ -363,4 +363,11 @@ def test_headings_are_not_people():
                  "Ada Gross", "Alicia Key", "Maddox Prior", "Nguyen Thi Loan"):
         assert read(text) == text
     assert read("Marisol Okonkwo Total Losses") == "Marisol Okonkwo"
+    for text in ("Royalty Jones", "Ana Holding", "Sven Loss", "Holding Marie Berg", "Ann Books"):  # one such word is not enough
+        assert read(text) == text
     assert not redactor.HEADING_WORDS & redactor.COMMON_NAMES
+
+
+def test_first_name_box_accepts_any_name():
+    words = [redactor.Word(60 * i, 0, 60 * i + 50, 10, t) for i, t in enumerate(["Royalty", "Holding"])]
+    assert redactor.person_name(words, labelled=True) == "Royalty Holding" and redactor.person_name(words) is None

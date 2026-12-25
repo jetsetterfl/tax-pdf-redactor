@@ -870,3 +870,10 @@ def test_table_with_headings_and_people():
                "Marisol Okonkwo | Rental | 3,400", "Section A Increases | 900", "Dev Price | Other | 1,100")
     people = [n for _, n in redactor.find_people(redactor.make_rows(page))[0]]
     assert people == ["Marisol Okonkwo", "Dev Price"], people
+
+
+def test_many_headings_do_not_end_the_search_for_names():
+    page = lay("Name of partner | Type", "Passive Activity Type | 1", "Section A Increases | 2", "Suspended Losses Allowed | 3",
+               "Beginning Basis | 4", "Rental Real Estate | 5", "Royalty Jones | 6", "Dev Price | 7")
+    people = [n for _, n in redactor.find_people(redactor.make_rows(page))[0]]
+    assert people == ["Royalty Jones", "Dev Price"], people
