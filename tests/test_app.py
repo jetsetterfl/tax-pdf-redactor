@@ -157,3 +157,53 @@ def test_folder_that_cannot_be_written_is_explained(server, tmp_path, monkeypatc
     server("POST", "/api/save/pdf", "")
     s = server.settle()
     assert app.dialogs.BLOCKED in s["error"] and not s["saved"]
+
+
+def test_closing_during_the_work_really_closes(server, tmp_path):
+    data = make(tmp_path / "r.pdf").read_bytes()
+    server("POST", "/api/open", data, X_Name="r.pdf")
+    s = server.settle()
+    body = {"people": s["draft"]["people"], "literals": [], "keep": [], "ssn": "last4"}
+    server("POST", "/api/redact", json.dumps(body))
+    assert server("POST", "/api/clear", "")[0] == 200
+    s = server.settle()
+    assert "draft" not in s and "result" not in s and s["last"] is None and not s["name"] and not s["error"]
+    assert server("GET", "/api/pdf")[0] == 404
+
+
+def test_stopping_keeps_the_last_result(server, tmp_path):
+    data = make(tmp_path / "r.pdf").read_bytes()
+    server("POST", "/api/open", data, X_Name="r.pdf")
+    first = redact(server, server.settle())
+    pdf = server("GET", "/api/pdf")[1]
+    changed = {**first["last"], "boxes": {"0": [[.1, .1, .2, .2]]}}
+    server("POST", "/api/redact", json.dumps(changed))
+    server("POST", "/api/stop", "")
+    s = server.settle()
+    assert s["cancelled"] and s["applied"] == first["last"] and s["last"] == changed
+    assert server("GET", "/api/pdf")[1] == pdf
+    server("POST", "/api/redact", json.dumps(changed))
+    s = server.settle()
+    assert s["applied"] == changed and s["result"]["marks"][0] != first["result"]["marks"][0]
+    assert s["result"]["marks"][1:] == first["result"]["marks"][1:]
+
+
+def test_stopping_the_first_reading_closes_the_file(server, tmp_path):
+    server("POST", "/api/open", make(tmp_path / "r.pdf").read_bytes(), X_Name="r.pdf")
+    server("POST", "/api/stop", "")
+    s = server.settle()
+    assert s["cancelled"] and "draft" not in s and not s["name"]
+
+
+def test_name_that_is_still_visible_is_named_on_screen_only(server, tmp_path):
+    server("POST", "/api/open", make(tmp_path / "r.pdf").read_bytes(), X_Name="r.pdf")
+    s = server.settle()
+    people = s["draft"]["people"]
+    right = people[0]["name"]
+    people[0]["name"] = "Maria Okonkow"
+    result = redact(server, s)["result"]
+    [found] = result["unlisted"]
+    assert found["name"] == right and 1 in found["pages"] and found["instead"] == "Maria Okonkow"
+    assert not any("not on your list" in q["text"] for q in result["questions"])
+    report = server("GET", "/api/report")[1].decode()
+    assert "not on your list" in report and "Marisol" not in report

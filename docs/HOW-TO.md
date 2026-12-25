@@ -124,14 +124,25 @@ scan, and longer on a slow or busy computer. If the PDF is locked, you'll be ask
 
 Then press **Redact this PDF**.
 
-**4. Review the result.** Your redacted pages are on the left. On the right:
+**4. Look through every page.** You see one redacted page at a time. Read it, and press
+**This page looks right** to tick it off and go to the next. The numbers on the left show
+which pages are checked, and a yellow number means there's something to look at closely.
+Press **Larger** if the print is small.
 
-- **Needs your eyes** lists what Tax PDF Redactor couldn't do or isn't sure about.
-- **The report** lists everything hidden, with its page. Click a page number to go to it,
-  or a column heading to sort.
+- **This name is still showing**, in red, means a name on the return isn't on your list,
+  often because of a spelling mistake. Press **Hide this name** to fix the list.
+- **Look closely here** says what Tax PDF Redactor couldn't do or isn't sure about on this page.
+- **Still see something?** Drag a box over it, or type it to hide it on every page.
 
-If something is still showing, drag a box over it on the page and press **Redact again**.
-To hide a word everywhere, press **Edit the list**, add it, and redact again.
+Mark everything you find first, then press **Apply changes** once. That checks the return
+again and brings you back to the same page. Pages that changed need another look. To remove
+a box, press its ×, then apply again.
+
+Open **All hidden items** for the full report. Click a page number to go there, or a column
+heading to sort.
+
+If you save before checking every page, you'll be told which ones are left. **Stop** ends
+long work and keeps your last result.
 
 **5. Save.** Press **Save redacted PDF**. It goes in the same folder as the original, with
 `Redacted_` in front of its name: `2025 return.pdf` becomes `Redacted_2025 return.pdf`.

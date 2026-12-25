@@ -266,7 +266,7 @@ EIN_CONTEXT = re.compile(r"employer identification|\bEIN\b", re.I)
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 DATE = re.compile(rf"\d{{4}}[-./ ]\d{{1,2}}[-./ ]\d{{1,2}}|\d{{1,2}}[-./ ]{{1,3}}\d{{1,2}}[-./ ]{{1,3}}(?:\d{{4}}|\d{{2}})\b|"
                   rf"\b\d{{8}}\b|{_MONTH} \d{{1,2}},? \d{{4}}|\d{{1,2}} {_MONTH},? \d{{4}}", re.I)
-DOB_LABEL = re.compile(r"date of birth|birth ?date|\bDOB\b|\bborn\b", re.I)
+DOB_LABEL = re.compile(r"date of birth|birth ?date|\bDOB\b|\bborn\b(?! before)", re.I)  # "born before January 2, 1962" is printed on Form 1040
 # "Account" alone also appears in ordinary phrases ("account fees 12,500"), so without one of
 # these words after it, only the very next word can be the number.
 NUMBER_WORD = re.compile(r"\W*(?:number|no\b|num\b|nbr|#|:|ending|ID\b)", re.I)
@@ -517,6 +517,9 @@ def name_hits(row: Row, people: list[Person]):
         yield group, label()
 
 
+CHECK_BOX_WORDS = {"single", "married", "rollover", "qcd", "pso"}
+
+
 def boxed_noise(row: Row) -> list[list[int]]:
     """Digits printed one per box, which OCR on a poor scan returns as "[4]4]1[7|"."""
     groups: list[list[int]] = []
@@ -531,7 +534,11 @@ def boxed_noise(row: Row) -> list[list[int]]:
     out = []
     for g in groups:
         text = "".join(row.words[i].text for i in g)
-        if len(re.findall(r"[|\[\]{}]", text)) >= 3 and re.search(r"\d", text):
+        digits = len(re.findall(r"\d", text))
+        # Check boxes on Form 1040 look alike: "[1 Single []". Only these exact words count, because
+        # boxed digits are also read as letters: "(o[2]1 [oo Jofo[2]1".
+        words = {t.lower() for i in g for t in re.findall(r"[A-Za-z]+", row.words[i].text)}
+        if len(re.findall(r"[|\[\]{}]", text)) >= 3 and digits and not (digits < 3 and words & CHECK_BOX_WORDS):
             out.append(g)
     return out
 
@@ -693,10 +700,11 @@ def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] |
             for r, idx in found.items():
                 add("custom", r, idx)
     for p in profile.people:
-        label = entity_label(p) if p.entity else " ".join(map(mask, p.name.split())) if p.letters else p.label
+        label = entity_label(p) if p.entity else p.label
         for found in wrapped(rows, [k for k, _ in entity_words(p.name)] if p.entity else split(p.name)):
             for r, idx in found.items():
-                add("name", r, idx, label=label)
+                own = " ".join(mask(rows[r].words[i].text) for i in idx if norm(rows[r].words[i].text))
+                add("name", r, idx, label=label if p.entity or not p.letters else own)
 
     # A listed "Acme Widgets Inc" is also printed as "Acme Widgets".
     firms = [Person(lit, GENERIC["custom"], False, True) for lit in profile.literals
@@ -745,7 +753,11 @@ def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] |
                 add(sort, r, idx, m[0])
         for idx, tok in row.tokens():
             if len(idx) >= 7:  # one digit per box
-                add(number_kind(r, idx, tok), r, idx, tok)
+                # Dependents' SSNs stand side by side on Form 1040, with no gap between them.
+                several = len(idx) > 9 and len(idx) % 9 == 0 and len(tok) == len(idx) and labelled(r, idx, SSN_CONTEXT, False)
+                for k in range(0, len(idx), 9 if several else len(idx)):
+                    part = slice(k, k + 9) if several else slice(None)
+                    add("ssn" if several else number_kind(r, idx, tok), r, idx[part], tok[part])
         for idx in boxed_noise(row):
             add("number", r, idx)
         # Businesses first: "Okonkwo Holdings" is one name, not a person's surname.
@@ -1618,20 +1630,34 @@ def read_file(path: Path) -> tuple[Document, list[PageState]]:
         return read_document(data, getpass.getpass(f"Password for {path.name}: "))
 
 
-def read_document(data: bytes, password: str = "", log=print) -> tuple[Document, list[PageState]]:
+def count_of(pages: int) -> str:
+    return f"{pages} page{'' if pages == 1 else 's'}"
+
+
+def counted(items, step, done: int, total: int):
+    """Report each finished page. `step` may raise, which stops the work."""
+    for item in items:
+        done += 1
+        step(done, total)
+        yield item
+
+
+def read_document(data: bytes, password: str = "", log=print, step=lambda done, total: None) -> tuple[Document, list[PageState]]:
     src = Document(data, password)
     count = len(src.doc)
-    log(f"  reading {count} page(s)...")
+    log(f"  reading {count_of(count)}...")
     with ThreadPoolExecutor(max_workers=workers()) as pool:
-        first = list(in_turn(pool, lambda v: ocr(*v), (src.png(n) for n in range(count))))
+        first = list(counted(in_turn(pool, lambda v: ocr(*v), (src.png(n) for n in range(count))), step, 0, 2 * count))
         pages = [src.read_page(n, words) for n, words in enumerate(first)]
-        for p, boxed in zip(pages, in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n) for n in range(count)))):
+        boxes = in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n) for n in range(count)))
+        for p, boxed in zip(pages, counted(boxes, step, count, 2 * count)):
             p.ocr = add_boxed(p.ocr, boxed)
             p.others.append(Reading(boxed, pymupdf.Matrix(1, 1)))
         busy = [n for n, p in enumerate(pages) if p.pictures]
         if busy:
-            log(f"  looking closer at {len(busy)} page(s) with pictures...")
-        for n, readings in zip(busy, in_turn(pool, read_views, (src.other_views(n) for n in busy))):
+            log(f"  looking closer at {count_of(len(busy))} with pictures...")
+        closer = in_turn(pool, read_views, (src.other_views(n) for n in busy))
+        for n, readings in zip(busy, counted(closer, step, 0, len(busy))):
             pages[n].others += readings
     return src, pages
 
@@ -1654,6 +1680,8 @@ class Result:
     items: list[Item]
     questions: list[tuple[int | None, str]]  # (page, what a person should check)
     unused: list[str]  # list entries that matched nothing. Private: these are real names.
+    # Names in the return that the list does not cover: role, name, pages where they still show. Private too.
+    unlisted: list[tuple[str, str, list[int]]] = field(default_factory=list)
 
 
 def build(src: Document, pages: list[PageState]) -> tuple[pymupdf.Document, list[Item]]:
@@ -1675,7 +1703,8 @@ def build(src: Document, pages: list[PageState]) -> tuple[pymupdf.Document, list
 
 
 def redact_document(src: Document, pages: list[PageState], profile: Profile, keep: set[str], ssn: str,
-                   boxes: dict[int, list[pymupdf.Rect]] | None = None, log=print) -> Result:
+                   boxes: dict[int, list[pymupdf.Rect]] | None = None, log=print,
+                   step=lambda done, total: None) -> Result:
     """Redact a document. `boxes` are extra areas a person marked, by page index."""
     count = len(pages)
     for p in profile.people:
@@ -1720,12 +1749,12 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
         # Read the painted pages again until nothing sensitive is legible.
         todo = [n for n in range(count) if not pages[n].withheld]
         for _ in range(MAX_ROUNDS):
-            log(f"  checking {len(todo)} redacted page(s)...")
+            log(f"  checking {count_of(len(todo))}...")
             again = in_turn(pool, lambda v: ocr(*v), (src.png(n, pages[n].rects) for n in todo))
             closer = in_turn(pool, read_views, (src.other_views(n, pages[n].rects) if pages[n].pictures else [] for n in todo))
             boxes_read = in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n, pages[n].rects) for n in todo))
             dirty = []
-            for n, words, boxed, views in zip(todo, again, boxes_read, closer):
+            for n, words, boxed, views in counted(zip(todo, again, boxes_read, closer), step, 0, len(todo)):
                 words = add_boxed(words, boxed)
                 pages[n].visible = words
                 new = look(words, adjacent=False) + look(pages[n].kept(), adjacent=False) + look(boxed, adjacent=False)
@@ -1753,7 +1782,8 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
         raise RedactionError("the final check kept finding sensitive text")
     out.set_metadata({})
     return Result(out.tobytes(garbage=4, deflate=True), items,
-                  open_questions(pages, profile, keep), unused_entries(pages, profile))
+                  open_questions(pages, profile, keep), unused_entries(pages, profile),
+                  unlisted_names(pages, profile))
 
 
 VALUE_LABEL = re.compile(r"routing number|account number|social security number|"
@@ -1774,6 +1804,24 @@ def unused_entries(pages: list[PageState], profile: Profile) -> list[str]:
     return unused
 
 
+def unlisted_names(pages: list[PageState], profile: Profile, draft: Draft | None = None) -> list[tuple[str, str, list[int]]]:
+    """Names in this return that the list does not cover, for instance after a typo or with an older list."""
+    parts = {norm(t) for x in [*(p.name for p in profile.people), *profile.literals] for t in x.split()}
+    out = []
+    for person in draft_people(draft or make_draft([pages])):
+        missing = {norm(t) for t in person.name.split()} - parts - LEGAL_FORMS
+        missing = {t for t in missing if len(t) > 1}
+        if missing:
+            out.append((person.label, person.name, [n for n, p in enumerate(pages, 1) if not p.withheld
+                        and any(norm(w.text) in missing for w in [*p.visible, *p.kept()])]))
+    return out
+
+
+def unlisted_note(count: int) -> str:
+    return (f"{count} name{'s' if count > 1 else ''} found in this return {'are' if count > 1 else 'is'} "
+            "not on your list, and may still be visible. Is someone missing from the list?")
+
+
 def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> list[tuple[int | None, str]]:
     """What the script could not do or is unsure about, in plain words and without private data."""
     out: list[tuple[int | None, str]] = []
@@ -1783,14 +1831,9 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
     if ssns > people:
         out.append((None, f"{ssns} different SSNs were found, but your list has {people} people. "
                           "Is someone missing from the list?"))
-    # Names in this return that the list does not cover, for instance when an older list is used again.
-    parts = {norm(t) for x in [*(p.name for p in profile.people), *profile.literals] for t in x.split()}
-    unlisted = sum(any(len(norm(t)) > 1 and norm(t) not in parts and norm(t) not in LEGAL_FORMS for t in name.split())
-                   for _, name in draft.people)
+    unlisted = len(unlisted_names(pages, profile, draft))
     if unlisted:
-        out.append((None, f"{unlisted} name{'s' if unlisted > 1 else ''} found in this return "
-                          f"{'are' if unlisted > 1 else 'is'} not on your list, and may still be visible. "
-                          "Is someone missing from the list?"))
+        out.append((None, unlisted_note(unlisted)))
     listed = {norm(x) for x in profile.literals} | {norm(p.name) for p in profile.people if p.entity}
     shown = [o for o in draft.orgs if norm(o) not in listed]
     if shown:

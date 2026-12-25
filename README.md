@@ -29,8 +29,8 @@ New here? Follow the [How-To guide](docs/HOW-TO.md). In short, install
 
 1. **Choose the PDF.** Tax PDF Redactor drafts a list of the people, businesses and streets in it.
 2. **Check the list.** Fix spellings, add anyone missing, tick employers to hide.
-3. **Review every page.** "Needs your eyes" lists what it could not do or is unsure about.
-   Drag a box over anything it missed, then press *Redact again*.
+3. **Look through every page**, one at a time. It names anyone still showing and says where to look
+   closely. Drag a box over anything it missed, then press *Apply changes*.
 4. **Save.** The result goes beside the original as `Redacted_<original name>.pdf`.
    Nothing is written to disk before this, and the original is never changed.
 

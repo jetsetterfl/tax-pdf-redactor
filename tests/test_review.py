@@ -843,3 +843,23 @@ def test_name_missing_from_an_older_list_is_mentioned(tmp_path):
     assert not any("Zelda" in q for q in questions)
     both = [*older, redactor.Person("Zelda Okonkwo", "Person", True)]
     assert not any("not on your list" in q for _, q in result(doc, tmp_path, both).questions)
+
+
+def test_official_1040_details():
+    """Seen on the real Form 1040 while making the demo."""
+    words = lay("[1 Single [] Married", "4 [2 PSO 3[]")
+    for w in words:
+        w.conf, w.ocr = 90, True
+    assert redactor.detect(words, redactor.Profile([ME], [])) == []
+    for line in ("[4]4]1[7|", "(o[2]1 [oo Jofo[2]1", "Lo ]2[1Jolalole [2+]", "[4]4]1]7 Single []"):
+        boxes = lay(line)
+        for w in boxes:
+            w.conf, w.ocr = 40, True
+        assert redactor.detect(boxes, redactor.Profile([ME], [])), line
+    assert hidden("You: Were born before January 2, 1962", people=[]) == ""
+    assert "03/14/1971" in hidden("She was born 03/14/1971", people=[])
+    side_by_side = "(3) SSN | " + " ".join("987654322" + "987654323")
+    found = [(f.kind, f.secret, f.label) for f in redactor.detect(lay(side_by_side), redactor.Profile([ME], []))]
+    assert found == [("ssn", "987654322", "XXX-XX-4322"), ("ssn", "987654323", "XXX-XX-4323")]
+    names = redactor.detect(lay("Bram", "Okonkwo"), redactor.Profile([redactor.Person("Bram Okonkwo", "Child", True)], []))
+    assert [(f.text, f.label) for f in names] == [("Bram", "Br***"), ("Okonkwo", "Ok***")]

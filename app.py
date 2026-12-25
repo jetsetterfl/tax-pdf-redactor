@@ -8,6 +8,8 @@ goes in the folder the original came from.
 from __future__ import annotations
 
 import argparse
+import difflib
+import hashlib
 import hmac
 import json
 import os
@@ -30,6 +32,10 @@ PAGE = Path(__file__).resolve().parent / "ui.html"
 NATIVE = dialogs.available()
 
 
+class Stopped(Exception):
+    """The person asked to stop the work in progress."""
+
+
 class Session:
     """The one document being worked on. One job runs at a time."""
 
@@ -49,6 +55,9 @@ class Session:
         self.folder: Path | None = None  # where the original is, when we know
         self.saved, self.cancelled = "", False
         self.last = None  # the list and boxes as last sent, so a page refresh loses nothing
+        self.applied = None  # the list and boxes the current result was made with
+        self.progress = None  # pages finished and pages to do
+        self.stopping = self.closing = False
 
     def start(self, job, *args) -> bool:
         with self.lock:
@@ -56,12 +65,15 @@ class Session:
                 return False
             self.busy, self.error, self.locked, self.message = True, "", False, "Starting"
             self.saved, self.cancelled = "", False
+            self.progress, self.stopping, self.closing = None, False, False
         threading.Thread(target=self._run, args=(job, *args), daemon=True).start()
         return True
 
     def _run(self, job, *args):
         try:
             job(*args)
+        except Stopped:
+            self.cancelled = True
         except redactor.NeedsPassword as e:
             self.locked, self.error = True, str(e)
         except redactor.RedactionError as e:
@@ -71,10 +83,30 @@ class Session:
         except Exception as e:  # never show details that could hold private text
             self.error = f"unexpected problem ({type(e).__name__})"
         finally:
-            self.busy = False
+            with self.lock:
+                if self.closing or self.stopping and not self.draft:
+                    self.reset()
+                    self.cancelled = True
+                self.busy = False
+
+    def stop(self, close: bool = False):
+        """Stop after the page in hand. With `close`, forget the document too."""
+        with self.lock:
+            if self.busy:
+                self.stopping, self.closing = True, self.closing or close
+                self.message, self.progress = "Closing" if self.closing else "Stopping", None
+            elif close:
+                self.reset()
 
     def log(self, text):
-        self.message = text.strip().rstrip(".").capitalize()
+        if self.stopping:
+            raise Stopped
+        self.message, self.progress = text.strip().rstrip(".").capitalize(), None
+
+    def step(self, done: int, total: int):
+        if self.stopping:
+            raise Stopped
+        self.progress = [done, total]
 
     def pick(self):
         self.message = "Choose your PDF in the window that opened"
@@ -85,12 +117,14 @@ class Session:
         self.open(path.read_bytes(), path.name, path.parent)
 
     def open(self, data: bytes, name: str, folder: Path | None = None):
+        if self.stopping:
+            raise Stopped
         self.reset()
         self.raw, self.name, self.folder, self.doc = data, name, folder, secrets.token_hex(8)
         self.read("")
 
     def read(self, password: str):
-        self.src, self.pages = redactor.read_document(self.raw, password, self.log)
+        self.src, self.pages = redactor.read_document(self.raw, password, self.log, self.step)
         self.raw = b""
         self.draft = redactor.make_draft([self.pages])
         self.phase = "list"
@@ -128,25 +162,31 @@ class Session:
             self.saved += f". An earlier {wanted.name} was already there and was kept, so take care to use the new one"
 
     def redact(self, profile, keep, ssn, boxes):
-        self.result, self.images, self.phase = None, [], "list"
+        # The last result stays as it is until this one is complete.
+        sent = self.last
         rects = {n: [pymupdf.Rect(b[0] * r.width, b[1] * r.height, b[2] * r.width, b[3] * r.height)
                      for b in areas]
                  for n, areas in boxes.items() for r in [self.src.doc[n].rect]}
-        result = redactor.redact_document(self.src, self.pages, profile, keep, ssn, rects, self.log)
-        self.message = "Drawing the pages"
-        done = pymupdf.open(stream=result.data)
-        self.images = [p.get_pixmap(dpi=120).tobytes("jpeg", jpg_quality=80) for p in done]
-        self.sizes = [[p.rect.width, p.rect.height] for p in done]
+        result = redactor.redact_document(self.src, self.pages, profile, keep, ssn, rects, self.log, self.step)
+        self.log("Drawing the pages")
+        images = []
+        with pymupdf.open(stream=result.data) as done:
+            for p in done:
+                images.append(p.get_pixmap(dpi=170).tobytes("jpeg", jpg_quality=80))
+                self.step(len(images), len(done))
+            self.sizes = [[p.rect.width, p.rect.height] for p in done]
+        self.images, self.applied = images, sent
         self.save_name = redactor.redacted_name(Path(self.name).stem, profile)
         self.result, self.phase = result, "result"
 
     def state(self) -> dict:
         out = {"phase": self.phase, "busy": self.busy, "message": self.message,
                "error": self.error, "locked": self.locked, "name": self.name, "doc": self.doc,
-               "native": NATIVE, "version": redactor.__version__, "saved": self.saved, "cancelled": self.cancelled}
+               "native": NATIVE, "version": redactor.__version__, "saved": self.saved, "cancelled": self.cancelled,
+               "progress": self.progress}
         if self.busy:
             return out
-        out["last"] = self.last
+        out["last"], out["applied"] = self.last, self.applied
         if self.draft:
             d = self.draft
             people = [vars(p) for p in redactor.draft_people(d)]
@@ -161,7 +201,13 @@ class Session:
             out["result"] = {
                 "items": [{"page": i.page, "kind": redactor.KINDS[i.kind], "label": i.label}
                           for i in self.result.items],
-                "questions": [{"page": p, "text": t} for p, t in self.result.questions],
+                # The page names the people itself, so it does not need the count of them.
+                "questions": [{"page": p, "text": t} for p, t in self.result.questions
+                              if t != redactor.unlisted_note(len(self.result.unlisted))],
+                "unlisted": [{"role": role, "name": name, "pages": on,
+                              "instead": next(iter(difflib.get_close_matches(name, self.result.unused, 1, 0.6)), "")}
+                             for role, name, on in self.result.unlisted],
+                "marks": [hashlib.sha256(i).hexdigest()[:16] for i in self.images],  # which pages changed
                 "unused": self.result.unused, "sizes": self.sizes, "saveName": self.save_name}
         return out
 
@@ -291,17 +337,20 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                     return self.json({"error": str(e)}, 400)
                 except (ValueError, KeyError, TypeError, AttributeError):
                     return self.json({"error": "the list could not be read"}, 400)
+                before, session.last = session.last, sent
                 ok = session.start(session.redact, *args)
-                if ok:
-                    session.last = sent
+                if not ok:
+                    session.last = before
             elif self.path == "/api/quit":
                 self.json({})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             elif self.path == "/api/clear":
-                ok = not session.busy
-                if ok:
-                    session.reset()
+                session.stop(close=True)
+                ok = True
+            elif self.path == "/api/stop":
+                session.stop()
+                ok = True
             else:
                 return self.reply(404)
             self.json({} if ok else {"error": "still working on the last request"}, 200 if ok else 409)
