@@ -4,7 +4,11 @@ Hide the personal details in a US tax return before you share it with an AI assi
 anyone else. Tax PDF Redactor finds names, Social Security numbers, bank details, addresses and
 more, lets you check the list, and makes a new PDF with them blacked out.
 
-**Everything happens on your own computer.** Nothing is uploaded.
+**Everything happens on your own computer.** No data is sent anywhere.
+
+![A made-up return being redacted: private details are found, checked beside the return, and blacked out](docs/demo.gif)
+
+*A made-up return, with the waiting time cut.*
 
 ![The same page before and after redaction](docs/images/before-after.png)
 
