@@ -1783,6 +1783,14 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
     if ssns > people:
         out.append((None, f"{ssns} different SSNs were found, but your list has {people} people. "
                           "Is someone missing from the list?"))
+    # Names in this return that the list does not cover, for instance when an older list is used again.
+    parts = {norm(t) for x in [*(p.name for p in profile.people), *profile.literals] for t in x.split()}
+    unlisted = sum(any(len(norm(t)) > 1 and norm(t) not in parts and norm(t) not in LEGAL_FORMS for t in name.split())
+                   for _, name in draft.people)
+    if unlisted:
+        out.append((None, f"{unlisted} name{'s' if unlisted > 1 else ''} found in this return "
+                          f"{'are' if unlisted > 1 else 'is'} not on your list, and may still be visible. "
+                          "Is someone missing from the list?"))
     listed = {norm(x) for x in profile.literals} | {norm(p.name) for p in profile.people if p.entity}
     shown = [o for o in draft.orgs if norm(o) not in listed]
     if shown:

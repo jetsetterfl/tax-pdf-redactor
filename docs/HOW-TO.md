@@ -184,6 +184,7 @@ digits of SSNs, and labels you typed. Keep it private too.
 - **Signatures** with no printed "signature" label nearby
 - **Names that are also everyday words,** such as Will, Grant or An, when printed in small
   letters away from the rest of the name
+- **A 4-digit PIN** printed again without the word "PIN" beside it
 - **Unusual street names** with no "St" or "Ave", away from an address box
 
 For any of these, add the text to the list or drag a box over it.

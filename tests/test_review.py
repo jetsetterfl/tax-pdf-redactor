@@ -829,3 +829,17 @@ def test_reminder_is_not_silenced_by_something_else_hidden_nearby(tmp_path):
     questions = [q for _, q in result(doc, tmp_path).questions]
     assert any('"Account number" is printed here' in q for q in questions)
     assert not any('"Routing number" is printed here' in q for q in questions)
+
+
+def test_name_missing_from_an_older_list_is_mentioned(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p, 400)
+    p.insert_text((40, 100), "Taxpayer's name", fontsize=9)
+    p.insert_text((40, 114), "Zelda Okonkwo", fontsize=11)
+    older = [redactor.Person("Marisol Okonkwo", "Taxpayer", True)]
+    questions = [q for _, q in result(doc, tmp_path, older).questions]
+    assert any("1 name found in this return is not on your list" in q for q in questions)
+    assert not any("Zelda" in q for q in questions)
+    both = [*older, redactor.Person("Zelda Okonkwo", "Person", True)]
+    assert not any("not on your list" in q for _, q in result(doc, tmp_path, both).questions)
