@@ -641,7 +641,7 @@ def test_closing_a_return_forgets_its_words():
     import app
     redactor.norm("Okonkwo")
     app.Session().reset()
-    assert redactor.norm.cache_info().currsize == 0
+    assert redactor.norm.cache_info().currsize == 0 and redactor.cleaned.cache_info().currsize == 0
 
 
 def test_leaving_account_numbers_visible_does_not_show_other_numbers():
@@ -976,3 +976,86 @@ def test_stopping_between_pages_that_need_turning(tmp_path):
             raise Enough
     with pytest.raises(Enough):
         src.read_page(0, [], going)
+
+
+def signing_places(text, x=40.0):
+    """Which of these printed lines gets a signature area. "  " starts the next box."""
+    out = []
+    for line in text if isinstance(text, list) else [text]:
+        words, at = [], x
+        for cell in line.split("  "):
+            for w in cell.split():
+                words.append(redactor.Word(at, 100, at + 5 * len(w), 110, w))
+                at += 5 * len(w) + 3
+            at += 40
+        if any(f.kind == "signature" for f in redactor.detect(words, redactor.Profile([], []))):
+            out.append(line)
+    return out
+
+
+def test_a_mention_of_a_signature_is_not_blacked_out():
+    assert not signing_places([
+        "At any time during 2025, did you have a financial interest in or signature authority over a financial account",
+        "Accounts (FBAR), to report that financial interest or signature authority? See FinCEN Form 114",
+        "signature authority over a financial account located in a foreign country",
+        "have an interest in or a signature or other authority over a bank account",
+        "have an interest in or a Signature or authority over a bank account",  # as OCR reads it
+        "have an interest in or a Signature or  authority over a bank account",
+        "IRS e-file Signature Authorization",
+        "identification number (PIN) as my signature for the electronic funds withdrawal",
+        "to enter or generate my PIN as my",
+        "signature on the income tax return (original or amended) I am now authorizing",
+        "Taxpayers must sign Form 8879 by handwritten signature, or electronic signature if supported",
+        "mechanical device (such as a signature pen), or computer software"])
+
+
+def test_every_place_to_sign_is_still_blacked_out():
+    places = ["Your signature", "Your signature  Date  Your occupation", "Spouse\u2019s signature. If a joint return, both must sign.",
+              "Preparer's signature  Date", "ERO's signature", "Signature of officer  Date  Title", "Signature",
+              "Signature of partner or limited liability company member", "SIGNATURE", "Signature:", "signature:", "signature",
+              "Taxpayer signature", "Taxpayer or spouse signature (both must sign if this is a joint return)",
+              "authorized signature", "taxpayer signature  date", "signature of taxpayer", "Electronic signature",
+              "Name  Signature  Date", "Sign Here  Signature of fiduciary or officer representing fiduciary",
+              "Enter the date beside your signature", "Signature (authorized officer)  Date",
+              "Signature  Authorization number  Date", "signature of taxpayer or authorized representative",
+              "signature if joint return both must sign",
+              "a Signature of officer", "a Signature  Date", "a signature of officer", "X  signature"]
+    assert signing_places(places) == places
+
+
+def test_black_areas_are_painted_exactly():
+    page = pymupdf.open().new_page(width=200, height=120)
+    page.insert_text((10, 60), "Marisol Okonkwo", fontsize=18)
+    for turn in (0, 90, 180, 270):  # a turned picture does not start at 0, 0
+        ours, theirs = (page.get_pixmap(matrix=pymupdf.Matrix(1.37, 1.37) * pymupdf.Matrix(turn), colorspace=pymupdf.csGRAY)
+                        for _ in range(2))
+        x, y = ours.x, ours.y
+        for box in ((x, y, x + 1, y + 1), (x + 13, y + 20, x + 77, y + 55), (x + 30, y + 40, x + ours.width, y + ours.height)):
+            redactor.paint_black(ours, pymupdf.IRect(box))
+            theirs.set_rect(pymupdf.IRect(box), (0,))
+        assert ours.samples == theirs.samples and 0 < ours.samples.count(0) < len(ours.samples)
+
+
+def test_only_changed_pages_are_read_again(tmp_path, monkeypatch):
+    doc = pymupdf.open()
+    for n in range(4):
+        filler(doc.new_page())
+    doc[1].insert_text((40, 500), "Marisol Okonkwo 222-33-4444", fontsize=12)
+    src, pages = redactor.read_document(doc.tobytes(), log=lambda *_: None)
+    profile = redactor.Profile([redactor.Person("Marisol Okonkwo", "Taxpayer")], [])
+    read, real = [], redactor._ocr
+    monkeypatch.setattr(redactor, "_ocr", lambda png, dpi: read.append(1) or real(png, dpi))
+
+    def redact(boxes=None):
+        read.clear()
+        res = redactor.redact_document(src, pages, profile, set(), "last4", boxes, log=lambda *_: None)
+        out = pymupdf.open(stream=res.data)
+        return [p.get_text() for p in out], [p.get_pixmap(dpi=72).samples for p in out]
+    first = redact()
+    assert 0 < len(read) <= 4  # only page 2 changed
+    assert redact() == first and not read
+    boxed = redact({3: [pymupdf.Rect(30, 90, 400, 130)]})
+    assert 0 < len(read) <= 4 and boxed[1][:3] == first[1][:3] and boxed[1][3] != first[1][3]
+    fresh = redactor.read_document(doc.tobytes(), log=lambda *_: None)
+    res = redactor.redact_document(*fresh, profile, set(), "last4", {3: [pymupdf.Rect(30, 90, 400, 130)]}, log=lambda *_: None)
+    assert [p.get_text() for p in pymupdf.open(stream=res.data)] == boxed[0]

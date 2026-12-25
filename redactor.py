@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tomllib
 import unicodedata
-from collections import Counter, deque
+from collections import Counter, OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -120,8 +120,13 @@ DASHES = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212\u00ad", "-------")
 
 def clean(w: Word) -> str:
     """Word text for matching: plain dashes, and common OCR digit mix-ups undone."""
-    t = w.text.translate(DASHES).replace("\u00a0", " ")
-    if w.ocr and len(t) >= 3 and sum(c.isdigit() for c in t) * 2 >= len(t):
+    return cleaned(w.text, w.ocr)
+
+
+@lru_cache(maxsize=100_000)
+def cleaned(text: str, ocr: bool) -> str:
+    t = text.translate(DASHES).replace("\u00a0", " ")
+    if ocr and len(t) >= 3 and sum(c.isdigit() for c in t) * 2 >= len(t):
         t = t.translate(OCR_DIGITS)
     return t
 
@@ -886,6 +891,8 @@ def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] |
         if "signature" not in keep:
             for m in SIGNATURE_LABEL.finditer(row.text):
                 own = row.span(*m.span())
+                if mentions_signature(row, own):
+                    continue
                 first, last = row.words[own[0]], row.words[own[-1]]
                 stop = next((w.x0 - 3 for w in row.words[own[-1] + 1:]
                              if norm(w.text) == "date"), last.x1 + 230)
@@ -1049,6 +1056,14 @@ class PageState:
         return native + [w for w in self.visible if not covered(w, burned) and not covered(w, base)]
 
 
+def paint_black(pix: pymupdf.Pixmap, box: pymupdf.IRect):
+    """Fill an area of a gray picture, a line at a time. The library's own way goes pixel by pixel."""
+    dots, black = pix.samples_mv, bytes(box.width)
+    for y in range(box.y0 - pix.y, box.y1 - pix.y):
+        start = y * pix.stride + box.x0 - pix.x
+        dots[start:start + box.width] = black
+
+
 class Document:
     def __init__(self, data: bytes, password: str = ""):
         try:
@@ -1062,6 +1077,7 @@ class Document:
         except Exception as e:
             raise RedactionError(f"not a readable PDF ({type(e).__name__})") from None
         self.doc.bake()  # turn form fields and notes into ordinary page content
+        self.readings: dict[tuple, OrderedDict] = {}  # what OCR read, so the same picture is never read twice
 
     def dpi(self, n: int, wanted: float) -> float:
         """The wanted sharpness, less for a very large page so it still fits in memory."""
@@ -1076,8 +1092,28 @@ class Document:
             r = r * m
             box = pymupdf.IRect(int(r.x0 // 1) - 2, int(r.y0 // 1) - 2, int(r.x1 // 1) + 3, int(r.y1 // 1) + 3) & pix.irect
             if not box.is_empty:
-                pix.set_rect(box, (0,))
+                paint_black(pix, box)
         return pix
+
+    def reading(self, kind: str, n: int, rects: list[pymupdf.Rect] = ()):
+        """A job for the pool that reads page n with these areas painted black: `kind` is "plain",
+        "no lines" or "views". The page, how it is turned and the areas decide the picture, so with
+        the same ones the last reading is used again and nothing is drawn."""
+        known = self.readings.setdefault((kind, n), OrderedDict())
+        key = self.doc[n].rotation, frozenset((r.x0, r.y0, r.x1, r.y1) for r in rects)
+        if key in known:
+            known.move_to_end(key)
+            words = known[key]
+            return lambda: list(words)
+        picture = {"plain": self.png, "no lines": self.png_without_lines, "views": self.other_views}[kind](n, rects)
+
+        def read():
+            words = read_views(picture) if kind == "views" else ocr(*picture)
+            known[key] = words
+            while len(known) > MAX_ROUNDS + 2:  # the page as it was, and one for each round of checking
+                known.popitem(last=False)
+            return list(words)
+        return read
 
     def png(self, n: int, rects: list[pymupdf.Rect] = ()) -> tuple[bytes, float]:
         return self.render(n, OCR_DPI, rects).tobytes("png"), self.dpi(n, OCR_DPI)
@@ -1167,7 +1203,7 @@ class Document:
             for deg in (90, 180, 270):
                 going()
                 page.set_rotation((start + deg) % 360)
-                words = ocr(*self.png(n))
+                words = self.reading("plain", n)()
                 if readable(words) > 1.5 * readable(best) + 3:
                     best, turn = words, deg
             page.set_rotation((start + turn) % 360)
@@ -1359,6 +1395,28 @@ def label_gap(a: Word, b: Word) -> bool:
     between two boxes as "|"."""
     room = 8 if a.text.endswith((".", ",")) else 4.2  # scans leave more space after a period
     return a.text.endswith("|") or b.text.startswith("|") or b.x0 - a.x1 > max(room, 0.4 * max(a.h, b.h))
+
+
+def mentions_signature(row: Row, own: list[int]) -> bool:
+    """Is the word "signature" part of a sentence, rather than the label of a place to sign?
+    Only clear cases count, because a signature must never show by mistake."""
+    if len(own) > 1:
+        return False  # "Your signature", "Preparer's signature"
+    i, words = own[0], row.words
+    end = phrase_end(row, i)  # what follows in the next box says nothing about this one
+    after = " ".join(norm(w.text) for w in words[i + 1:min(i + 4, end + 1)])
+    if re.match(r"(?:or (?:other )?)?authori(?:ty|ties|[sz]ations?)\b", after):  # to use an account, or to file for someone
+        return True
+    start = phrase_start(row, i)
+    before = words[i - 1].text.strip("([|_") if start < i else ""
+    if before == "a" and start == i - 1:
+        return False  # the letter of a row on the form: "a Signature of officer"
+    if not words[i].text.strip("([|_")[:1].islower():
+        return before in {"a", "my"}  # OCR can read a small s as a capital
+    if before in {"a", "the", "my", "or", "and", "as", "by", "of", "for", "electronic", "handwritten"}:
+        return True
+    # A line of running text can also start with the word, when the sentence began on the line above.
+    return not before and end - i > 3 and not re.match(r"(?:of|if|and date)\b", after)
 
 
 def phrase_end(row: Row, i: int) -> int:
@@ -1783,19 +1841,23 @@ def read_document(data: bytes, password: str = "", log=print, step=lambda done, 
     count = len(src.doc)
     log(f"  reading {count_of(count)}...")
     with ThreadPoolExecutor(max_workers=workers()) as pool:
-        first = list(counted(in_turn(pool, lambda v: ocr(*v), (src.png(n) for n in range(count))), step, 0, 2 * count))
+        first = list(counted(in_turn(pool, run, (src.reading("plain", n) for n in range(count))), step, 0, 2 * count))
         pages = [src.read_page(n, words, lambda: step(count, 2 * count)) for n, words in enumerate(first)]
-        boxes = in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n) for n in range(count)))
+        boxes = in_turn(pool, run, (src.reading("no lines", n) for n in range(count)))
         for p, boxed in zip(pages, counted(boxes, step, count, 2 * count)):
             p.ocr = add_boxed(p.ocr, boxed)
             p.others.append(Reading(boxed, pymupdf.Matrix(1, 1)))
         busy = [n for n, p in enumerate(pages) if p.pictures]
         if busy:
             log(f"  looking closer at {count_of(len(busy))} with pictures...")
-        closer = in_turn(pool, read_views, (src.other_views(n) for n in busy))
+        closer = in_turn(pool, run, (src.reading("views", n) for n in busy))
         for n, readings in zip(busy, counted(closer, step, 0, len(busy))):
             pages[n].others += readings
     return src, pages
+
+
+def run(job):
+    return job()
 
 
 def read_views(views: list[tuple[bytes, float, pymupdf.Matrix]]) -> list[Reading]:
@@ -1886,9 +1948,9 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
         todo = [n for n in range(count) if not pages[n].withheld]
         for _ in range(MAX_ROUNDS):
             log(f"  checking {count_of(len(todo))}...")
-            again = in_turn(pool, lambda v: ocr(*v), (src.png(n, pages[n].rects) for n in todo))
-            closer = in_turn(pool, read_views, (src.other_views(n, pages[n].rects) if pages[n].pictures else [] for n in todo))
-            boxes_read = in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n, pages[n].rects) for n in todo))
+            again = in_turn(pool, run, (src.reading("plain", n, pages[n].rects) for n in todo))
+            closer = in_turn(pool, run, (src.reading("views", n, pages[n].rects) if pages[n].pictures else list for n in todo))
+            boxes_read = in_turn(pool, run, (src.reading("no lines", n, pages[n].rects) for n in todo))
             dirty = []
             for n, words, boxed, views in counted(zip(todo, again, boxes_read, closer), step, 0, len(todo)):
                 words = add_boxed(words, boxed)
