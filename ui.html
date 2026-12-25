@@ -802,7 +802,10 @@ async function save(what) {
   }
   if (!state.native) {
     const name = state.result.saveName;
-    download(await (await call(`/api/${what}`, {headers: mine()})).blob(), what === "pdf" ? name : name.replace(/\.pdf$/, "_report.txt"));
+    let r;
+    try { r = await call(`/api/${what}`, {headers: mine()}); } catch { return fail("Tax PDF Redactor was closed, so nothing was saved. Start it again to continue"); }
+    if (!r.ok) return fail("nothing was saved, because another PDF was opened in a different window. Choose this PDF again");
+    download(await r.blob(), what === "pdf" ? name : name.replace(/\.pdf$/, "_report.txt"));
     if (what === "pdf") { $("saved").textContent = `${name} is in your browser's downloads.`; $("after").hidden = false; }
     return;
   }

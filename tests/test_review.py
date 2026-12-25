@@ -924,3 +924,32 @@ def test_page_of_a_missing_name_is_known_when_ocr_misspells_it():
     page.findings = [redactor.Finding("custom", "[REMOVED]", [pymupdf.Rect(0, 104, 600, 130)], by_hand=True)]
     page.visible = [w for w in page.visible if w.y1 < 104]
     assert unlisted(page, redactor.Person("Mary Smith", "Taxpayer"))[0][2] == []
+
+
+def test_a_heading_that_may_be_a_name_is_mentioned():
+    asked = lambda page, *people: [n for n, q in redactor.open_questions([page], redactor.Profile(list(people), []), set())
+                                   if "reads like a heading" in q]
+    mary = redactor.Person("Mary Smith", "Partner")
+    assert asked(table_of("Mary Smith", "Royalty Holding"), mary) == [1]
+    assert not asked(table_of("Mary Smith", "Royalty Holding"), mary, redactor.Person("Royalty Holding", "Partner 2"))
+    assert not asked(table_of("Passive Activity Type", "Mary Smith"), mary)
+
+
+def test_a_surname_like_a_legal_form_is_not_dropped():
+    page = table_of("Alice Co")
+    assert [n for _, n, _ in unlisted(page, redactor.Person("Alice Jones", "Taxpayer"))] == ["Alice Co"]
+
+
+def test_stopping_between_pages_that_need_turning(tmp_path):
+    class Enough(Exception):
+        pass
+    doc = pymupdf.open()
+    doc.new_page()
+    src, calls = redactor.Document(doc.tobytes()), []
+
+    def going():
+        calls.append(1)
+        if len(calls) == 3:
+            raise Enough
+    with pytest.raises(Enough):
+        src.read_page(0, [], going)
