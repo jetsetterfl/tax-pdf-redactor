@@ -415,9 +415,9 @@ function remover(li, name) {
   }});
   return b;
 }
-// Same rules as the PDF: two letters of each name, or one if the name is very short
+// Same rules as the PDF: two letters of each name, or one if the name is very short, and none of a Chinese, Japanese or Korean one
 const plain = t => t.replace(/[^\p{L}\p{N}]/gu, "");
-const short = t => plain(t).slice(0, plain(t).length > 3 ? 2 : 1) + "***";
+const short = t => /[\u2e80-\uffff]|[\u{20000}-\u{3ffff}]/u.test(t) ? "***" : plain(t).slice(0, plain(t).length > 3 ? 2 : 1) + "***";
 const LEGAL = /^(llc|l+lp|lp|inc|incorporated|corp|corporation|co|company|ltd|limited|pllc|pc|pa|the|of|and)$/i;
 const maskBusiness = name => name.split(/\s+/).filter(t => plain(t) && !LEGAL.test(plain(t))).slice(0, 2).map(short).join(" ");
 const mask = name => name.replaceAll(",", " ").split(/\s+/).filter(t => /[^\W\d_]{2}|[^\x00-\x7f]/.test(t) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(t))

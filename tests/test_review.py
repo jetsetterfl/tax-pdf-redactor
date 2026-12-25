@@ -934,6 +934,9 @@ def test_a_heading_that_may_be_a_name_is_mentioned():
     assert not asked(table_of("Mary Smith", "Royalty Holding"), mary, redactor.Person("Royalty Holding", "Partner 2"))
     assert asked(table_of("Royalty Holding", "Mary Smith"), mary) == [1]
     assert not asked(table_of("Passive Activity Type"), mary)
+    alone = table_of("Royalty Holding")
+    alone.native.append(redactor.Word(300, alone.native[-1].y0, 340, alone.native[-1].y1, "50.0000"))
+    assert asked(alone, mary) == [1]
 
 
 def test_a_name_of_one_chinese_character_is_hidden():
@@ -941,6 +944,11 @@ def test_a_name_of_one_chinese_character_is_hidden():
     assert not redactor.left_out("Li \u738b", redactor.Profile([li], []))
     found = redactor.detect([redactor.Word(0, 0, 12, 10, "\u738b")], redactor.Profile([li], []))
     assert [f.kind for f in found] == ["name"]
+    shown = redactor.Profile([redactor.Person("Li \u738b", "Taxpayer", True), redactor.Person("\u738b\u4f1f", "Spouse", True)], [])
+    for name in ("\u738b", "\u738b\u4f1f"):
+        labels = [f.label for f in redactor.detect([redactor.Word(0, 0, 12, 10, name)], shown)]
+        assert labels and not any("\u738b" in x for x in labels), labels
+        assert "\u738b" not in redactor.redacted_name(name + "_2025", shown)
     assert redactor.left_out("Li \u738b", redactor.Profile([redactor.Person("Li Ng", "Taxpayer")], [])) == {"\u738b"}
 
 

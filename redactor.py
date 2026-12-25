@@ -305,8 +305,11 @@ def one_edit(a: str, b: str) -> bool:
 
 
 def mask(name: str) -> str:
-    """'Marisol' becomes 'Ma***'. Names of three letters or fewer show only one."""
+    """'Marisol' becomes 'Ma***'. Names of three letters or fewer show only one, and Chinese,
+    Japanese and Korean names none, because one character can be the whole surname."""
     plain = re.sub(r"[\W_]", "", name)
+    if any(c >= "\u2e80" for c in plain):
+        return "***"
     return plain[:2 if len(plain) > 3 else 1] + "***"
 
 
@@ -1527,8 +1530,9 @@ def find_people(rows: list[Row], doubts: list[str] | None = None) -> tuple[list[
                 bottom, words = line.y1, one_cell(words)
                 text = " ".join(w.text for w in words).strip("|[] ")
                 if is_heading(re.findall(r"[^\W\d_]+", text)) and not looks_like_business(text):
-                    if like_heading(words):
-                        maybe.append(text)
+                    if like_heading(words):  # numbers beside it make a name more likely
+                        beside = any(c.isdigit() for w in line.words if w.x0 > words[-1].x1 for c in w.text)
+                        (doubts if beside else maybe).append(text)
                     continue  # more headings: the names can still follow
                 if not is_form_text(words) and looks_like_business(text):
                     people.append(("Business", text))
