@@ -250,6 +250,8 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
                          r"|(?<![\d,.$-])\d{3} \d{3}[ -]\d{4}(?![\d,.])"
                          r"|(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?!\d)")),
     ("ptin", re.compile(r"(?<![A-Za-z0-9])P ?\d{8}(?!\d)")),
+    # A bank PIN. Four digits are common, so only right after the word, and not a year.
+    ("pin", re.compile(r"\bPIN\b(?: (?:number|no\.?|code|is))?[:#]? (?!(?:19|20)\d\d\b)\d{4}(?![\d,.-]*\d)", re.I)),
     ("address", STREET),
     ("address", STREET_LOWER),
     ("address", re.compile(r"\bP\.? ?O\.? ?Box #?\d+|\b(?:RR|HC|PSC|CMR|Unit) #?\d+,? Box #?\d+", re.I)),
@@ -1808,7 +1810,9 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
             for m in VALUE_LABEL.finditer(row.text):
                 own = row.span(*m.span())
                 near = pymupdf.Rect(row.words[own[0]].x0 - 40, row.y0 - 3, row.words[own[-1]].x1 + 220, row.y1 + 24)
-                if not any(near.intersects(r) for r in p.rects):
+                wanted = {"identity protection pin": {"pin"}, "date of birth": {"dob"}}.get(
+                    m[0].lower(), {"ssn", "account"}) | {"number", "custom"}
+                if not any(near.intersects(r) for f in p.findings if f.kind in wanted for r in f.rects):
                     empty.append(m[0].lower())
         for name in dict.fromkeys(empty):
             shown_as = name.replace("identity protection pin", "Identity Protection PIN")

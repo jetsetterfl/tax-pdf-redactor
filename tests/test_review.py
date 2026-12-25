@@ -799,3 +799,20 @@ def test_every_way_an_edge_and_a_1_can_be_confused():
                            for f in redactor.detect(words, redactor.Profile([ME], []))):
                     missed.append(printed)
     assert not missed, (len(missed), missed[:40])
+
+
+def test_four_digit_pin():
+    assert "4821" in hidden("Card PIN 4821 today", people=[]) and "4821" in hidden("PIN code: 4821", people=[])
+    assert hidden("Enter your PIN 2026 return", "PIN 5,250 and 1234.50", people=[]) == ""
+
+
+def test_reminder_is_not_silenced_by_something_else_hidden_nearby(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Account number", fontsize=10)
+    p.insert_text((140, 200), "Marisol Okonkwo", fontsize=10)
+    p.insert_text((40, 300), "Routing number 021000021", fontsize=10)
+    questions = [q for _, q in result(doc, tmp_path).questions]
+    assert any('"Account number" is printed here' in q for q in questions)
+    assert not any('"Routing number" is printed here' in q for q in questions)
