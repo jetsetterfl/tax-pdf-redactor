@@ -95,7 +95,7 @@ def ocr_text(path):
     text = ""
     for p in pymupdf.open(path):
         png = p.get_pixmap(dpi=300).tobytes("png")
-        text += subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11"], input=png,
+        text += subprocess.run([redactor.TESSERACT or "tesseract", "stdin", "stdout", "--psm", "11"], input=png,
                                capture_output=True, check=True).stdout.decode()
     return text
 

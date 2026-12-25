@@ -802,8 +802,21 @@ def test_every_way_an_edge_and_a_1_can_be_confused():
 
 
 def test_four_digit_pin():
-    assert "4821" in hidden("Card PIN 4821 today", people=[]) and "4821" in hidden("PIN code: 4821", people=[])
-    assert hidden("Enter your PIN 2026 return", "PIN 5,250 and 1234.50", people=[]) == ""
+    for line in ("Card PIN 4821 today", "PIN code: 4821", "PIN:4821", "PIN #4821", "PIN | 4821", "pin is 4821"):
+        assert "4821" in hidden(line, people=[]), line
+    assert "2026" in hidden("Card PIN 2026", people=[])  # better one year too many than a PIN
+    assert hidden("PIN 5,250 and 1234.50", people=[]) == ""
+
+
+def test_number_labelled_only_account_is_found_on_other_pages(tmp_path):
+    doc = pymupdf.open()
+    for line in ("Account 5550199", "Moved from 5550199, leaving 12500", "Account 12500"):
+        p = doc.new_page()
+        filler(p)
+        p.insert_text((40, 200), line, fontsize=12)
+    out = pymupdf.open(stream=result(doc, tmp_path).data)
+    text = [p.get_text() for p in out]
+    assert "5550199" not in "".join(text) and "12500" in text[1]
 
 
 def test_reminder_is_not_silenced_by_something_else_hidden_nearby(tmp_path):

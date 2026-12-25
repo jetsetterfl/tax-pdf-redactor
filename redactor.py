@@ -250,8 +250,8 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
                          r"|(?<![\d,.$-])\d{3} \d{3}[ -]\d{4}(?![\d,.])"
                          r"|(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?!\d)")),
     ("ptin", re.compile(r"(?<![A-Za-z0-9])P ?\d{8}(?!\d)")),
-    # A bank PIN. Four digits are common, so only right after the word, and not a year.
-    ("pin", re.compile(r"\bPIN\b(?: (?:number|no\.?|code|is))?[:#]? (?!(?:19|20)\d\d\b)\d{4}(?![\d,.-]*\d)", re.I)),
+    # A bank PIN. Four digits are common, so only right after the word.
+    ("pin", re.compile(r"\bPIN\b[ :#-]{1,4}(?:(?:number|no\.?|code|is)[ :#-]{1,4})?\d{4}(?![\d,.-]*\d)", re.I)),
     ("address", STREET),
     ("address", STREET_LOWER),
     ("address", re.compile(r"\bP\.? ?O\.? ?Box #?\d+|\b(?:RR|HC|PSC|CMR|Unit) #?\d+,? Box #?\d+", re.I)),
@@ -832,7 +832,7 @@ def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] |
                         if ok and val.fullmatch(tok) and not NOT_ADJACENT.fullmatch(tok):
                             # A short plain number may equal an amount elsewhere, so it is hidden
                             # here but only searched for on other pages if the label was explicit.
-                            vague = strict or kind in {"id", "address"} and tok.isdigit() and len(tok) < 8
+                            vague = tok.isdigit() and len(tok) < (6 if strict else 8 if kind in {"id", "address"} else 0)
                             add(kind, k, idx, tok, learn=not vague)
                             found[0] = True
         for m in ADDRESS_LABEL.finditer(row.text):

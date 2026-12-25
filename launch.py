@@ -109,6 +109,15 @@ def start() -> int:
     return 0
 
 
+def remove(path: Path) -> None:
+    """Delete a file. Windows refuses while the closing server still has it open, so try for a while."""
+    for _ in range(50):
+        try:
+            return path.unlink(missing_ok=True)
+        except PermissionError:
+            time.sleep(0.1)
+
+
 def stop() -> int:
     live = running()
     if not live:
@@ -119,9 +128,8 @@ def stop() -> int:
     ask(url, "POST", "/api/quit")
     for _ in range(50):
         if not running():
-            RECORD.unlink(missing_ok=True)
-            LOG.unlink(missing_ok=True)
-            PAGE.unlink(missing_ok=True)
+            for path in (RECORD, LOG, PAGE):
+                remove(path)
             print("Tax PDF Redactor stopped. The return was cleared from memory.")
             return 0
         time.sleep(0.2)
