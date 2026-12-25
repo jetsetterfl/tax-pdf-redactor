@@ -42,6 +42,7 @@ class Session:
     def __init__(self):
         self.lock = threading.Lock()
         self.busy = False
+        self.job = ""  # changes with every job, so a window can stop only the work it started
         self.reset()
 
     def reset(self):
@@ -66,6 +67,7 @@ class Session:
             if self.busy:
                 return False
             self.busy, self.error, self.locked, self.message = True, "", False, "Starting"
+            self.job = secrets.token_hex(8)
             self.saved, self.cancelled = "", False
             self.progress, self.stopping, self.closing = None, False, False
         threading.Thread(target=self._run, args=(job, *args), daemon=True).start()
@@ -91,14 +93,17 @@ class Session:
                     self.cancelled = True
                 self.busy = False
 
-    def stop(self, close: bool = False):
+    def stop(self, close: bool = False, job: str | None = None) -> bool:
         """Stop after the page in hand. With `close`, forget the document too."""
         with self.lock:
+            if not close and job != self.job:
+                return False
             if self.busy:
                 self.stopping, self.closing = True, self.closing or close
                 self.message, self.progress = "Closing" if self.closing else "Stopping", None
             elif close:
                 self.reset()
+            return True
 
     def log(self, text):
         if self.stopping:
@@ -119,9 +124,10 @@ class Session:
         self.open(path.read_bytes(), path.name, path.parent)
 
     def open(self, data: bytes, name: str, folder: Path | None = None):
-        if self.stopping:
-            raise Stopped
-        self.reset()
+        with self.lock:  # a close that arrives now must not be forgotten by the reset
+            if self.stopping:
+                raise Stopped
+            self.reset()
         self.raw, self.name, self.folder, self.doc = data, name, folder, secrets.token_hex(8)
         self.read("")
 
@@ -206,7 +212,7 @@ class Session:
         out = {"phase": self.phase, "busy": self.busy, "message": self.message,
                "error": self.error, "locked": self.locked, "name": self.name, "doc": self.doc,
                "native": NATIVE, "version": redactor.__version__, "saved": self.saved, "cancelled": self.cancelled,
-               "progress": self.progress}
+               "progress": self.progress, "job": self.job}
         if self.busy:
             return out
         out["last"], out["applied"] = self.last, self.applied
@@ -226,12 +232,15 @@ class Session:
             out["draft"]["sizes"] = [[r.width, r.height] for r in self.shapes]
             out["kinds"] = {k: v for k, v in redactor.KINDS.items() if k not in {"name", "custom"}}
         if self.result:
+            nowhere = sum(not on for _, _, on in self.result.unlisted)
             out["result"] = {
                 "items": [{"page": i.page, "kind": redactor.KINDS[i.kind], "label": i.label}
                           for i in self.result.items],
-                # The page names the people itself, so it does not need the count of them.
-                "questions": [{"page": p, "text": t} for p, t in self.result.questions
-                              if t != redactor.unlisted_note(len(self.result.unlisted))],
+                # The page names people still showing itself, so only those without a page are counted here.
+                "questions": [{"page": p, "text": redactor.unlisted_note(nowhere) if about_names else t}
+                              for p, t in self.result.questions
+                              for about_names in [t == redactor.unlisted_note(len(self.result.unlisted))]
+                              if nowhere or not about_names],
                 "unlisted": [{"role": role, "name": name, "pages": on,
                               "instead": next(iter(difflib.get_close_matches(name, self.result.unused, 1, 0.6)), "")}
                              for role, name, on in self.result.unlisted],
@@ -385,11 +394,12 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                 session.stop(close=True)
                 ok = True
             elif self.path == "/api/stop":
-                session.stop()
+                if not session.stop(job=self.headers.get("X-Job")):
+                    return self.json({"error": "that work has already ended"}, 409)
                 ok = True
             else:
                 return self.reply(404)
-            self.json({} if ok else {"error": "still working on the last request"}, 200 if ok else 409)
+            self.json({"job": session.job} if ok else {"error": "still working on the last request"}, 200 if ok else 409)
 
     class Server(ThreadingHTTPServer):
         # On Windows, "reuse" would let another program share our port.

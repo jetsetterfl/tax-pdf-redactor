@@ -305,8 +305,11 @@ def one_edit(a: str, b: str) -> bool:
 
 
 def mask(name: str) -> str:
-    """'Marisol' becomes 'Ma***'. Names of three letters or fewer show only one."""
+    """'Marisol' becomes 'Ma***'. Names of three letters or fewer show only one, and Chinese,
+    Japanese and Korean names none, because one character can be the whole surname."""
     plain = re.sub(r"[\W_]", "", name)
+    if any(c >= "\u2e80" for c in plain):
+        return "***"
     return plain[:2 if len(plain) > 3 else 1] + "***"
 
 
@@ -389,6 +392,11 @@ def entity_hits(row: Row, people: list[Person]):
                 k += 1
 
 
+def tells(key: str) -> bool:
+    """Is this part of a name more than an initial? One Chinese character is a whole name."""
+    return len(key) > 1 or key >= "\u2e80"
+
+
 def name_hits(row: Row, people: list[Person]):
     """Yield (word indexes, label) for each printed name or part of a name."""
     firsts: dict[str, set[int]] = {}
@@ -415,7 +423,7 @@ def name_hits(row: Row, people: list[Person]):
             # Either half of a double name can be printed alone.
             halves = [h for h in re.split(r"[-\u2010-\u2015]", text) if len(norm(h)) > 1]
             for key, part in [(t, text), *((norm(h), h) for h in halves if len(halves) > 1)]:
-                if len(key) > 1:
+                if tells(key):
                     (others if i else firsts).setdefault(key, set()).add(n)
                     shown.setdefault(key, mask(part))
 
@@ -1150,12 +1158,14 @@ class Document:
             words.append(Word(r.x0, r.y0, r.x1, r.y1, text))
         return words
 
-    def read_page(self, n: int, first: list[Word]) -> PageState:
-        """Take a page's OCR words; if it looks sideways, turn it upright first."""
+    def read_page(self, n: int, first: list[Word], going=lambda: None) -> PageState:
+        """Take a page's OCR words; if it looks sideways, turn it upright first. `going` may raise, to stop."""
+        going()
         page, best = self.doc[n], first
         if readable(first) < 20:
             start, turn = page.rotation, 0
             for deg in (90, 180, 270):
+                going()
                 page.set_rotation((start + deg) % 360)
                 words = ocr(*self.png(n))
                 if readable(words) > 1.5 * readable(best) + 3:
@@ -1211,6 +1221,8 @@ tax than the this to town trust united wages your zip relationship daughter son 
 phone identifying partner partners partnership shareholder beneficiary officer entity individual fiduciary
 percent percentage time devoted stock owned line schedule part item instructions corporation representative
 """.split())
+# Form words that are also surnames, accepted after a first name in a box for a name: "Mary Street"
+SURNAMES = {"street", "town", "post", "son", "to", "or", "stock", "here", "line", "part", "case", "trust"}
 # Headings of statements and worksheets. Words that are also surnames, such as Price, Gross or Key, are
 # left out, and one of these words alone never rules out a name: "Royalty Jones".
 HEADING_WORDS = set("""
@@ -1247,6 +1259,7 @@ class Draft:
     streets: list[str] = field(default_factory=list)
     orgs: list[str] = field(default_factory=list)      # suggested only, stay visible
     numbers: dict[str, str] = field(default_factory=dict)  # digits -> kind
+    doubts: list[tuple[int, str]] = field(default_factory=list)  # page index and a "heading" that may be a name
     found: list[tuple[int, Finding]] = field(default_factory=list)  # page index and what its own shape or label gives away
 
 
@@ -1264,22 +1277,40 @@ def is_heading(tokens: list[str]) -> bool:
     return 2 * sum(map(heading_word, real)) > len(real)
 
 
-def person_name(words: list[Word], labelled: bool = False) -> str | None:
-    """The words as a person's name, or None if they do not look like one. `labelled` means they
-    stand in a box for a first or last name, where a heading is not expected."""
-    toks, cut = [], False
+def typed_small(words: list[Word]) -> bool:
+    """A name typed without capitals, "marisol okonkwo", rather than words of the form."""
+    toks = []
     for w in words:
+        t = w.text.strip("|[](){}:;,.*_\u2014-")
+        if any(c.isdigit() for c in t):
+            break
+        if t:
+            toks.append(t)
+    return (0 < len(toks) <= 4 and any(t[:1].islower() for t in toks) and any(len(t) > 2 for t in toks)
+            and all(re.fullmatch(r"[^\W\d_]+(?:['\u2019-][^\W\d_]+)*", t) and (len(t) != 2 or t.lower() in PARTICLES)
+                    and t.lower() not in FORM_WORDS | FUNCTION_WORDS and not heading_word(t) for t in toks))
+
+
+def person_name(words: list[Word], labelled: bool = False, named: bool = False) -> str | None:
+    """The words as a person's name, or None if they do not look like one. `labelled` means they
+    stand in a box for a first or last name, where a heading is not expected, and `named` that
+    they stand in a box for a whole name."""
+    toks, cut, small = [], False, (labelled or named) and typed_small(words)
+    for n, w in enumerate(words):
         t = w.text.strip("|[](){}:;,.*_\u2014-")
         if toks and t.lower() in TITLES:
             break
         if len(t) > 1 and any(c.isdigit() for c in t):
             break  # an SSN or amount: the name has ended
-        if t.lower() in FORM_WORDS:
+        surname = ((labelled or named) and t.lower() in SURNAMES and t[:1].isupper()
+                   and any(len(x) > 1 and not heading_word(x) for x in toks)
+                   and not any(x.text.lower().strip(",.") in FORM_WORDS for x in words[n + 1:]))
+        if t.lower() in FORM_WORDS and not surname:
             if toks and heading_word(toks[-1]) and sum(len(x) > 1 and not heading_word(x) for x in toks) > 1:
                 cut = True  # "Marisol Okonkwo Total Income": the next column after a complete name
                 break
             return None
-        if t.lower() in PARTICLES or (t[:1].isupper() and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
+        if t.lower() in PARTICLES or ((not t[:1].islower() or small) and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
             toks.append(t)
     if not labelled:
         # Several heading words after a name that is already complete are the next column.
@@ -1288,7 +1319,8 @@ def person_name(words: list[Word], labelled: bool = False) -> str | None:
             end -= 1
         if len(toks) - end > (0 if cut else 1) and sum(len(t) > 1 for t in toks[:end]) > 1:
             toks = toks[:end]
-        if is_heading(toks):
+        # In a box for a name, one ordinary word is enough to make it a name.
+        if is_heading(toks) and not (named and any(len(t) > 1 and not heading_word(t) for t in toks)):
             return None
     return " ".join(toks) if any(len(t) > 1 for t in toks) and len(toks) <= 6 else None
 
@@ -1301,7 +1333,7 @@ def split_couple(words: list[Word]) -> list[str]:
             parts.append([])
         else:
             parts[-1].append(w)
-    names = [n for n in map(person_name, parts) if n]
+    names = [n for n in (person_name(p, named=True) for p in parts) if n]
     if len(names) > 1:
         last = names[-1].split()[-1]
         names = [n if len([t for t in n.split() if len(t) > 1]) > 1 else f"{n} {last}" for n in names]
@@ -1389,7 +1421,7 @@ def name_lines(rows: list[Row], r: int, x0: float, x1: float, block: bool) -> li
     for line, words in beneath(rows, r, x0, x1, 64 if block else 32):
         words = one_cell(words)
         text = " ".join(w.text for w in words).strip("|[] ")
-        if not out and is_form_text(words):
+        if not out and is_form_text(words) and not typed_small(words):
             continue
         if out and (re.match(r"\d|P\.? ?O\b", text) or CITY_LINE.search(text) or line.y0 - bottom > 1.5 * words[0].h):
             break
@@ -1400,7 +1432,16 @@ def name_lines(rows: list[Row], r: int, x0: float, x1: float, block: bool) -> li
     return out
 
 
-def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
+def like_heading(words: list[Word]) -> bool:
+    """A few capitalised words that read like a heading, but could just be a person: "Royalty Holding"."""
+    toks = [t for w in words if len(t := w.text.strip("|[](){}:;,.*_")) > 1]
+    return 2 <= len(toks) <= 3 and all(t[:1].isupper() and t.isalpha() for t in toks) and is_heading(toks)
+
+
+def find_people(rows: list[Row], doubts: list[str] | None = None) -> tuple[list[tuple[str, str]], list[str]]:
+    """People and businesses with their roles, and other firms. `doubts` collects what was taken
+    for a heading where a name could stand."""
+    doubts = [] if doubts is None else doubts
     people: list[tuple[str, str]] = []
     orgs: list[str] = []
     business_page = any(BUSINESS_RETURN.search(row.text) for row in rows[:12])
@@ -1452,7 +1493,7 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                 if re.search(r"name of (?:pr|the designated|designated)", m[0], re.I):
                     # This one is also filled in beside the label, on the same line.
                     beside = [w for w in row.words[phrase_end(row, own[-1]) + 1:]][:4]
-                    if beside and not is_form_text(beside) and person_name(beside):
+                    if beside and (typed_small(beside) or not is_form_text(beside)) and split_couple(beside):
                         people += [("Person", n) for n in split_couple(beside)]
                         continue
                 i = phrase_start(row, own[0])
@@ -1472,12 +1513,16 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                         if looks_like_business(text):
                             people.append(("Business", text))
                         else:
-                            people += [(role, n) for n in split_couple(words)]
+                            names = split_couple(words)
+                            people += [(role, n) for n in names]
+                            if not names and like_heading(words):
+                                doubts.append(text)
         for m in TABLE_LABEL.finditer(row.text):
             own = row.span(*m.span())
             # A heading is often centered over its column, so names can start well to its left.
             first = phrase_start(row, own[0])
             left = row.words[first - 1].x1 if first else 0
+            before, maybe = len(people), []
             bottom, misses = row.y1, -2  # the heading may run on for a few lines
             for line, words in beneath(rows, r, left, right_edge(row, own[-1], 120), 420):
                 if line.y0 - bottom > 30 or misses > 1:
@@ -1485,6 +1530,9 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                 bottom, words = line.y1, one_cell(words)
                 text = " ".join(w.text for w in words).strip("|[] ")
                 if is_heading(re.findall(r"[^\W\d_]+", text)) and not looks_like_business(text):
+                    if like_heading(words):  # numbers beside it make a name more likely
+                        beside = any(c.isdigit() for w in line.words if w.x0 > words[-1].x1 for c in w.text)
+                        (doubts if beside else maybe).append(text)
                     continue  # more headings: the names can still follow
                 if not is_form_text(words) and looks_like_business(text):
                     people.append(("Business", text))
@@ -1492,6 +1540,8 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                     people.append(("Person", name))
                 else:
                     misses += 1
+            if len(people) > before:  # a list of names, so one of these can be a name after all
+                doubts += maybe
         # "TIN ____ Name ____": filled in on the same line (Schedule K-1, disregarded entity)
         for m in re.finditer(r"\bTIN\b.{0,60}?\b(Name)\b", row.text, re.I):
             words = one_cell(row.words[row.span(*m.span(1))[0] + 1:])
@@ -1546,6 +1596,22 @@ def name_key(name: str) -> tuple[str, str]:
     return toks[0], toks[-1]
 
 
+def middles(name: str) -> list[str]:
+    toks = [norm(t) for t in name.split()]
+    return [t for t in toks if t and t not in {"jr", "sr", "ii", "iii", "iv"}][1:-1]
+
+
+def adds_nothing(name: str, to: str) -> bool:
+    """Is every middle name in `name` also in `to`? An initial is enough only for an initial."""
+    return all(any(alike(m, t) or len(m) == 1 and t.startswith(m) for t in middles(to)) for m in middles(name))
+
+
+def one_person(a: str, b: str) -> bool:
+    """Can two names with the same first and last name be one person? "John A Smith" can be "John Alan
+    Smith" or "John Smith", but "John Brian Smith" is someone else."""
+    return adds_nothing(a, b) or adds_nothing(b, a)
+
+
 def entity_key(name: str) -> tuple[str, str]:
     return "business", "".join(k for k, _ in entity_words(name))
 
@@ -1568,14 +1634,17 @@ def make_draft(documents: list[list[PageState]]) -> Draft:
     d, nobody = Draft(), Profile([], [])
     people: list[tuple[str, str]] = []
     for n, page in enumerate(p for pages in documents for p in pages):
-        native, orgs = find_people(make_rows(page.native))
-        scanned, orgs2 = find_people(make_rows(page.ocr))
+        doubts: list[str] = []
+        native, orgs = find_people(make_rows(page.native), doubts)
+        scanned, orgs2 = find_people(make_rows(page.ocr), doubts)
         people += native
         # OCR re-reads the same words: skip its misspellings of names we have exactly.
         for role, name in scanned:
             a = key_of(role, name)
-            if not any(alike(a[0], b[0]) and alike(a[1], b[1]) for b in (key_of(*x) for x in native)):
+            if not any(alike(a[0], b[0]) and alike(a[1], b[1]) and (role == "Business" or adds_nothing(name, x[1]))
+                       for x in native for b in [key_of(*x)]):
                 people.append((role, name))
+        d.doubts += [(n, x) for x in dict.fromkeys(doubts)]
         d.orgs += orgs + [o for o in orgs2 if not any(alike(norm(o), norm(x)) for x in orgs)]
 
         found, found_ocr = detect(page.native, nobody), detect(page.ocr, nobody)
@@ -1596,11 +1665,15 @@ def make_draft(documents: list[list[PageState]]) -> Draft:
             if f.kind in {"ssn", "account"} and len(f.secret) >= 5:
                 d.numbers.setdefault(f.secret, f.kind)
 
-    seen = set()
+    seen: dict[tuple[str, str], list[int]] = {}
     for role, name in sorted(people, key=lambda x: ROLES.index(x[0])):  # stable: best role first
-        if key_of(role, name) not in seen:
-            seen.add(key_of(role, name))
+        same = seen.setdefault(key_of(role, name), [])
+        known = next((i for i in same if role == "Business" or one_person(name, d.people[i][1])), None)
+        if known is None:
+            same.append(len(d.people))
             d.people.append((role, name))
+        elif role != "Business" and not adds_nothing(name, d.people[known][1]):
+            d.people[known] = (d.people[known][0], name)  # the fuller name, so its middle name is hidden too
     d.orgs = [o for o in d.orgs if entity_key(o) not in seen]
     for items in (d.streets, d.orgs):
         unique = {norm(x): x for x in reversed(items) if norm(x)}
@@ -1711,7 +1784,7 @@ def read_document(data: bytes, password: str = "", log=print, step=lambda done, 
     log(f"  reading {count_of(count)}...")
     with ThreadPoolExecutor(max_workers=workers()) as pool:
         first = list(counted(in_turn(pool, lambda v: ocr(*v), (src.png(n) for n in range(count))), step, 0, 2 * count))
-        pages = [src.read_page(n, words) for n, words in enumerate(first)]
+        pages = [src.read_page(n, words, lambda: step(count, 2 * count)) for n, words in enumerate(first)]
         boxes = in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n) for n in range(count)))
         for p, boxed in zip(pages, counted(boxes, step, count, 2 * count)):
             p.ocr = add_boxed(p.ocr, boxed)
@@ -1892,17 +1965,29 @@ def places(rows: list[Row], person: Person | None = None, text: str = "") -> lis
     return out
 
 
+def left_out(name: str, profile: Profile) -> set[str]:
+    """The words of a name that the list would not hide. A phrase on it does not hide its single words."""
+    words = [Word(9 * i, 0, 9 * i + 8, 10, t) for i, t in enumerate(name.split())]
+    hits = [r for f in detect(words, profile) if f.kind in {"name", "custom"} for r in f.rects]
+    return {t for w in words if not covered(w, hits) and tells(t := norm(w.text))}
+
+
 def unlisted_names(pages: list[PageState], profile: Profile, draft: Draft | None = None) -> list[tuple[str, str, list[int]]]:
-    """Names in this return that the list does not cover, for instance after a typo or with an older list."""
-    parts = {norm(t) for x in [*(p.name for p in profile.people), *profile.literals] for t in x.split()}
+    """Names in this return that the list does not cover, for instance after a typo or with an older list.
+    A name without pages could not be found on any page: hidden by something else, or unreadable."""
     out = []
     for person in draft_people(draft or make_draft([pages])):
-        missing = {norm(t) for t in person.name.split()} - parts - LEGAL_FORMS
-        missing = {t for t in missing if len(t) > 1}
+        missing = left_out(person.name, profile) - (LEGAL_FORMS if person.entity else set())
         if missing:
-            out.append((person.label, person.name, [n for n, p in enumerate(pages, 1) if not p.withheld
-                        and any(norm(w.text) in missing for w in [*p.visible, *p.kept()])]))
+            out.append((person.label, person.name,
+                        [n for n, p in enumerate(pages, 1) if not p.withheld and still_shows(p, missing)]))
     return out
+
+
+def still_shows(p: PageState, parts: set[str]) -> bool:
+    """Is one of these words left on the redacted page? OCR can misread it, so the PDF's own words count too."""
+    return (any(norm(w.text) in parts for w in p.visible)
+            or any(norm(w.text) in parts and not covered(w, p.rects) for w in p.native))
 
 
 def unlisted_note(count: int) -> str:
@@ -1933,7 +2018,11 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
     if any(norm(w.text) in everyday for p in pages for w in p.visible):
         out.append((None, "A name on your list is also an everyday word, such as Will or Grant. Where it is printed "
                           "in small letters away from the rest of the name, it was left visible. Is that all right?"))
+    doubtful = {n + 1 for n, text in draft.doubts if left_out(text, profile) and still_shows(pages[n], left_out(text, profile))}
     for n, p in enumerate(pages, 1):
+        if n in doubtful and not p.withheld:
+            out.append((n, "Something printed where a name can stand reads like a heading, so it was left visible. "
+                           "If it is a person's name, add it to the list."))
         if p.withheld:
             out.append((n, "Could not be read, so the whole page is blacked out."))
             continue
@@ -2024,8 +2113,10 @@ def safe_stem(stem: str, profile: Profile) -> str:
         hits = [lab for _, lab in name_hits(Row([word]), profile.people)]
         if not hits:  # be stricter here than on a page: any listed name inside the word counts
             plain = norm(text)
+            runs = {norm(x) for x in re.findall(r"[^\W\d_]+", text)}  # "grant2025"
             hits = [mask(t) if p.letters else "" for p in profile.people if not p.entity for t in p.name.split()
-                    if len(norm(t)) > 3 and norm(t) not in COMMON_NAMES and norm(t) in plain]
+                    if len(norm(t)) > 3 and norm(t) not in COMMON_NAMES and norm(t) in plain
+                    or len(norm(t)) > 1 and norm(t) in runs]
         if not hits:
             return None
         return " ".join(m[:-3] for m in hits[0].split() if MASKED.fullmatch(m))

@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app  # noqa: E402
+import redactor  # noqa: E402
 from test_draft import SECRETS, make  # noqa: E402
 from test_redactor import assert_clean, ocr_text  # noqa: E402
 
@@ -177,8 +178,10 @@ def test_stopping_keeps_the_last_result(server, tmp_path):
     first = redact(server, server.settle())
     pdf = server("GET", "/api/pdf")[1]
     changed = {**first["last"], "boxes": {"0": [[.1, .1, .2, .2]]}}
-    server("POST", "/api/redact", json.dumps(changed))
-    server("POST", "/api/stop", "")
+    job = json.loads(server("POST", "/api/redact", json.dumps(changed))[1])["job"]
+    assert server("POST", "/api/stop", "")[0] == 409 and server("POST", "/api/stop", "", X_Job="other")[0] == 409
+    assert not json.loads(server("GET", "/api/state")[1])["message"].startswith("Stopping")
+    assert server("POST", "/api/stop", "", X_Job=job)[0] == 200
     s = server.settle()
     assert s["cancelled"] and s["applied"] == first["last"] and s["last"] == changed
     assert server("GET", "/api/pdf")[1] == pdf
@@ -189,8 +192,9 @@ def test_stopping_keeps_the_last_result(server, tmp_path):
 
 
 def test_stopping_the_first_reading_closes_the_file(server, tmp_path):
-    server("POST", "/api/open", make(tmp_path / "r.pdf").read_bytes(), X_Name="r.pdf")
-    server("POST", "/api/stop", "")
+    job = json.loads(server("POST", "/api/open", make(tmp_path / "r.pdf").read_bytes(), X_Name="r.pdf")[1])["job"]
+    assert json.loads(server("GET", "/api/state")[1])["job"] == job
+    server("POST", "/api/stop", "", X_Job=job)
     s = server.settle()
     assert s["cancelled"] and "draft" not in s and not s["name"]
 
@@ -207,6 +211,13 @@ def test_name_that_is_still_visible_is_named_on_screen_only(server, tmp_path):
     assert not any("not on your list" in q["text"] for q in result["questions"])
     report = server("GET", "/api/report")[1].decode()
     assert "not on your list" in report and "Marisol" not in report
+
+
+def test_missing_name_without_a_page_is_still_mentioned():
+    s = app.Session()
+    s.result = redactor.Result(b"", [], [(None, redactor.unlisted_note(2))], [], [("Person", "A B", [1]), ("Person", "C D", [])])
+    s.images, s.sizes = [], []
+    assert [q["text"] for q in s.state()["result"]["questions"]] == [redactor.unlisted_note(1)]
 
 
 def test_list_shows_where_each_entry_is_printed(server, tmp_path):
@@ -233,3 +244,20 @@ def test_original_pages_need_the_secret(server, tmp_path):
     server("POST", "/api/open", make(tmp_path / "r.pdf").read_bytes(), X_Name="r.pdf")
     server.settle()
     assert server("GET", "/api/original/0", X_Redactor_Key="wrong")[0] == 403
+
+
+def test_closing_while_a_file_is_being_opened_is_not_forgotten(monkeypatch):
+    s = app.Session()
+    s.start(lambda: time.sleep(2))
+    calls, reset = [], s.reset
+
+    def slow_reset():
+        if not calls:  # the close arrives in the middle of opening
+            calls.append(1)
+            threading.Thread(target=s.stop, kwargs={"close": True}).start()
+            time.sleep(.1)
+        reset()
+    s.reset = slow_reset
+    monkeypatch.setattr(s, "read", lambda password: (time.sleep(.2), s.log("reading")))
+    with pytest.raises(app.Stopped):
+        s.open(b"x", "r.pdf")

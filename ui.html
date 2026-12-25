@@ -78,6 +78,7 @@ section.part{margin-top:1.5rem}
 #settings{margin-top:.6rem}
 #original{display:flex;flex-direction:column;min-width:0;min-height:0}
 .spot{position:absolute;background:rgba(255,225,77,.5);mix-blend-mode:multiply;pointer-events:none}
+.spot.see{background:none;outline:3px dashed var(--pen);outline-offset:2px}
 .spot.on{background:rgba(255,225,77,.95);outline:3px solid var(--pen);outline-offset:2px}
 .look{background:var(--mark);padding:.7rem 1rem;margin:1.2rem 0;max-width:none}
 .checks{columns:12rem;margin-top:.6rem}
@@ -217,7 +218,7 @@ td .quiet{padding:0 .5rem 0 0;min-width:24px;min-height:24px;text-align:left}
         <span class="where" id="peekWhere" role="status"></span>
         <button class="quiet" id="peekPrev">Previous</button>
         <button class="quiet" id="peekNext">Next</button>
-        <span class="soft">Yellow will be hidden</span>
+        <span class="soft">Yellow will be hidden. A dashed outline stays visible</span>
         <span class="zoom"><button class="quiet" id="peekOut">Smaller</button><button class="quiet" id="peekIn">Larger</button></span>
       </div>
       <div class="scroller" id="peek" tabindex="0" role="region" aria-label="Your return, before redaction"></div>
@@ -294,6 +295,7 @@ const call = (path, options = {}) => fetch(path, {...options, headers: {...optio
 // Says which document this window is showing, so it can never act on one opened elsewhere
 let showing = "";
 const mine = () => ({"X-Doc": showing});
+let job = null;  // the work this window started, or found running when it opened: the only work it may stop
 
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
@@ -311,7 +313,7 @@ function show(next) {
 }
 function fail(text) { $("errorText").textContent = text ? text[0].toUpperCase() + text.slice(1) + "." : ""; $("error").hidden = !text; }
 $("dismiss").onclick = () => fail("");
-$("stop").onclick = () => call("/api/stop", {method: "POST", body: ""});
+$("stop").onclick = () => call("/api/stop", {method: "POST", body: "", headers: {"X-Job": job}});
 
 let began = null;  // when the current run of pages started, to estimate what is left
 function progress() {
@@ -327,7 +329,7 @@ function progress() {
     if (p[0] - began.done >= 5 && left > .75) text += `, about ${plural(Math.ceil(left), "minute")} left for this step`;
   }
   if ($("working").textContent !== text) $("working").textContent = text;
-  $("stop").hidden = /window that opened|^(Saving|Stopping|Closing)/.test(state.message);
+  $("stop").hidden = !job || job !== state.job || /window that opened|^(Saving|Stopping|Closing)/.test(state.message);
 }
 
 async function wait() {
@@ -337,6 +339,7 @@ async function wait() {
     if (r.status === 403) { fail("this window has expired. Open Tax PDF Redactor again from the terminal or its icon"); break; }
     const now = await r.json();
     state = now.busy ? {...state, ...now} : now;  // the last result stays usable during the work
+    job ??= state.job;
     progress();
     $("work").hidden = !state.busy;
     if (!state.busy) break;
@@ -346,13 +349,14 @@ async function wait() {
   for (const b of document.querySelectorAll(".go,.second")) b.disabled = false;
 }
 async function send(path, options) {
-  fail("");
+  fail(""); job = "";
   for (const b of document.querySelectorAll(".go,.second")) b.disabled = true;
   state.progress = null; state.message = "Starting"; progress(); $("work").hidden = false;
   let problem = "";
   try {
     const r = await call(path, {method: "POST", ...options});
-    if (!r.ok) problem = (await r.json().catch(() => ({}))).error || "the request was refused";
+    const said = await r.json().catch(() => ({}));
+    if (r.ok) job = said.job; else problem = said.error || "the request was refused";
   } catch { problem = "Tax PDF Redactor was closed. Start it again to continue"; }
   await wait();
   if (problem || state.error) { fail(problem || state.error); return false; }
@@ -364,7 +368,7 @@ async function opening(path, options) {
   const ok = await send(path, options);
   $("lock").hidden = !state.locked;
   if (state.locked) { $("password").value = ""; $("password").focus(); }
-  if (ok && !state.cancelled) { showing = state.doc; boxes = {}; appliedBody = ""; seen = new Map(); at = 0; fillList(); show("list"); }
+  if (ok && !state.cancelled) { showing = state.doc; boxes = {}; appliedBody = ""; seen = new Map(); at = 0; fillList(); startBody = JSON.stringify(request()); show("list"); }
 }
 const open = file => file && opening("/api/open", {body: file, headers: {"X-Name": encodeURIComponent(file.name)}});
 // Use the computer's own file window, so the result can be saved beside the original
@@ -411,9 +415,9 @@ function remover(li, name) {
   }});
   return b;
 }
-// Same rules as the PDF: two letters of each name, or one if the name is very short
+// Same rules as the PDF: two letters of each name, or one if the name is very short, and none of a Chinese, Japanese or Korean one
 const plain = t => t.replace(/[^\p{L}\p{N}]/gu, "");
-const short = t => plain(t).slice(0, plain(t).length > 3 ? 2 : 1) + "***";
+const short = t => /[\u2e80-\uffff]|[\u{20000}-\u{3ffff}]/u.test(t) ? "***" : plain(t).slice(0, plain(t).length > 3 ? 2 : 1) + "***";
 const LEGAL = /^(llc|l+lp|lp|inc|incorporated|corp|corporation|co|company|ltd|limited|pllc|pc|pa|the|of|and)$/i;
 const maskBusiness = name => name.split(/\s+/).filter(t => plain(t) && !LEGAL.test(plain(t))).slice(0, 2).map(short).join(" ");
 const mask = name => name.replaceAll(",", " ").split(/\s+/).filter(t => /[^\W\d_]{2}|[^\x00-\x7f]/.test(t) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(t))
@@ -486,7 +490,7 @@ function select(li, turn = true) {
   if (turn && pages.length && !pages.includes(peekAt)) peek(pages[0], true); else { drawSpots(); if (turn) toSpot(); }
 }
 function toSpot() {
-  const m = $("peek").querySelector(".spot.on"), p = $("peek");
+  const m = $("peek").querySelector(".spot.on,.spot.see"), p = $("peek");
   if (!m) return;
   const a = m.getBoundingClientRect(), b = p.getBoundingClientRect();
   if (a.top < b.top || a.bottom > b.bottom || a.left < b.left || a.right > b.right)
@@ -496,12 +500,15 @@ function drawSpots() {
   const canvas = $("peek").firstChild;
   if (!canvas || !state.draft) return;
   canvas.querySelectorAll(".spot").forEach(e => e.remove());
-  const put = (spots, on) => { for (const [page, x0, y0, x1, y1] of spots || []) if (page === peekAt + 1) {
-    const e = el("div", {className: on ? "spot on" : "spot"});
+  const put = (spots, kind) => { for (const [page, x0, y0, x1, y1] of spots || []) if (page === peekAt + 1) {
+    const e = el("div", {className: `spot ${kind}`});
     Object.assign(e.style, {left: x0 * 100 + "%", top: y0 * 100 + "%", width: (x1 - x0) * 100 + "%", height: (y1 - y0) * 100 + "%"}); canvas.append(e); } };
   const off = new Set([...$("kinds").querySelectorAll("input:not(:checked)")].map(i => i.value));
-  for (const f of state.draft.found) if (!off.has(f.kind)) put(f.spots, false);
-  for (const li of listItems()) if (li === chosen || !li.closest("#orgs") || li.querySelector("input").checked) put(li.spots, li === chosen);
+  for (const f of state.draft.found) if (!off.has(f.kind)) put(f.spots, "");
+  for (const li of listItems()) {
+    const hides = !li.closest("#orgs") || li.querySelector("input").checked;
+    if (hides) put(li.spots, li === chosen ? "on" : ""); else if (li === chosen) put(li.spots, "see");  // outlined only: it stays visible
+  }
 }
 async function peek(n, find = false) {
   const size = state.draft.sizes[n], total = state.draft.sizes.length, img = el("img", {alt: `Page ${n + 1} of your return`, draggable: false});
@@ -576,6 +583,7 @@ $("redact").onclick = redact;
 $("again").onclick = redact;
 
 // Result: one page at a time
+let startBody = "";  // the list as first drafted, so edits are not lost without a warning
 let appliedBody = "", at = 0, zoom = 1, seen = new Map(), dismissed = new Set(), pictures = new Map();
 const isSeen = n => seen.get(n) === state.result.marks[n];  // a page that changed must be looked at again
 function dropPictures(kind = "") {
@@ -738,7 +746,8 @@ for (const th of document.querySelectorAll("th"))
   };
 
 // Boxes drawn by hand, stored as fractions of the page
-addEventListener("beforeunload", e => { if (state.result && appliedBody && waiting().any) e.preventDefault(); });
+const changed = () => appliedBody ? waiting().any : view !== "choose" && startBody && JSON.stringify(request()) !== startBody;
+addEventListener("beforeunload", e => { if (state.draft && changed()) e.preventDefault(); });
 function drawBox(canvas, b) {
   const e = el("div", {className: "box"});
   const place = () => Object.assign(e.style, {left: b[0] * 100 + "%", top: b[1] * 100 + "%", width: (b[2] - b[0]) * 100 + "%", height: (b[3] - b[1]) * 100 + "%"});
@@ -793,7 +802,10 @@ async function save(what) {
   }
   if (!state.native) {
     const name = state.result.saveName;
-    download(await (await call(`/api/${what}`, {headers: mine()})).blob(), what === "pdf" ? name : name.replace(/\.pdf$/, "_report.txt"));
+    let r;
+    try { r = await call(`/api/${what}`, {headers: mine()}); } catch { return fail("Tax PDF Redactor was closed, so nothing was saved. Start it again to continue"); }
+    if (!r.ok) return fail("nothing was saved, because another PDF was opened in a different window. Choose this PDF again");
+    download(await r.blob(), what === "pdf" ? name : name.replace(/\.pdf$/, "_report.txt"));
     if (what === "pdf") { $("saved").textContent = `${name} is in your browser's downloads.`; $("after").hidden = false; }
     return;
   }
@@ -810,6 +822,7 @@ $("edit").onclick = () => show("list");
   if (!state.draft) return;
   showing = state.doc;
   fillList();
+  startBody = JSON.stringify(request());
   const last = state.last;
   if (last) {
     for (const id of ["people", "businesses", "texts"]) $(id).replaceChildren();

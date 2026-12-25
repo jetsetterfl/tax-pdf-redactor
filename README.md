@@ -87,6 +87,7 @@ Dollar amounts, form text, city, state and ZIP stay.
 - A signature with no printed "signature" label near it.
 - Names missing from the list. Drafting relies on the labels printed on the forms, so
   a name that only appears in a letter or statement may not be found.
+- Names that end in, or consist of, words from tax headings, such as Royalty or Holding.
 - Streets without a word like St or Ave, away from an address label
   ("4821 Broadway"). Check yours is on the list.
 - A business name shortened or split in an unusual way.

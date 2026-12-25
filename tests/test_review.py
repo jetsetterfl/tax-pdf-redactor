@@ -883,3 +883,96 @@ def test_many_headings_do_not_end_the_search_for_names():
     # The column can be narrower than the name, so "LLC" is not always seen.
     assert found == [("Business", "Real Estate Investments"), ("Business", "Capital Investment Partners"),
                      ("Business", "Property Holding Trust"), ("Person", "Dev Price")], found
+
+
+def table_of(*names):
+    page = pymupdf.open().new_page()
+    for n, name in enumerate(("Name of partner", *names)):
+        page.insert_text((40, 100 + 14 * n), name, fontsize=9)
+    return redactor.PageState([redactor.Word(*w[:5]) for w in page.get_text("words")], [])
+
+
+def test_people_who_differ_only_in_the_middle_are_both_listed():
+    def names(*lines):
+        return [n for _, n in redactor.make_draft([[table_of(*lines)]]).people]
+    assert names("John Alan Smith", "John Brian Smith") == ["John Alan Smith", "John Brian Smith"]
+    assert names("John Smith", "John Alan Smith", "John A Smith") == ["John Alan Smith"]
+    assert names("John Alan B Smith", "John A Brian Smith") == ["John Alan B Smith", "John A Brian Smith"]
+    assert names("John A Smith", "John B Smith") == ["John A Smith", "John B Smith"]
+
+
+def unlisted(page, *people, literals=()):
+    return redactor.unlisted_names([page], redactor.Profile(list(people), list(literals)))
+
+
+def test_a_phrase_on_the_list_does_not_cover_its_single_words():
+    page = table_of("Zelda Smith")
+    mary = redactor.Person("Mary Smith", "Taxpayer")
+    assert [n for _, n, _ in unlisted(page, mary, literals=["Zelda Jones"])] == ["Zelda Smith"]
+    acme = redactor.Person("Zelda Quist Holdings LLC", "Business", True, True)
+    assert [n for _, n, _ in unlisted(page, mary, acme)] == ["Zelda Smith"]
+    assert not unlisted(page, mary, literals=["Zelda Smith"])
+    assert not unlisted(page, mary, literals=["Zelda"])
+    assert not unlisted(page, redactor.Person("Zelda Smith", "Person"))
+
+
+def test_page_of_a_missing_name_is_known_when_ocr_misspells_it():
+    page = table_of("Zelda Quackenbush")
+    page.visible = [redactor.Word(w.x0, w.y0, w.x1, w.y1, {"Zelda": "Ze1cla", "Quackenbush": "Quaclcenhush"}.get(w.text, w.text), True)
+                    for w in page.native]
+    assert unlisted(page, redactor.Person("Mary Smith", "Taxpayer"))[0][2] == [1]
+    page.findings = [redactor.Finding("custom", "[REMOVED]", [pymupdf.Rect(0, 104, 600, 130)], by_hand=True)]
+    page.visible = [w for w in page.visible if w.y1 < 104]
+    assert unlisted(page, redactor.Person("Mary Smith", "Taxpayer"))[0][2] == []
+
+
+def test_a_heading_that_may_be_a_name_is_mentioned():
+    asked = lambda page, *people: [n for n, q in redactor.open_questions([page], redactor.Profile(list(people), []), set())
+                                   if "reads like a heading" in q]
+    mary = redactor.Person("Mary Smith", "Partner")
+    assert asked(table_of("Mary Smith", "Royalty Holding"), mary) == [1]
+    assert not asked(table_of("Mary Smith", "Royalty Holding"), mary, redactor.Person("Royalty Holding", "Partner 2"))
+    assert asked(table_of("Royalty Holding", "Mary Smith"), mary) == [1]
+    assert not asked(table_of("Passive Activity Type"), mary)
+    alone = table_of("Royalty Holding")
+    alone.native.append(redactor.Word(300, alone.native[-1].y0, 340, alone.native[-1].y1, "50.0000"))
+    assert asked(alone, mary) == [1]
+
+
+def test_a_name_of_one_chinese_character_is_hidden():
+    li = redactor.Person("Li \u738b", "Taxpayer")
+    assert not redactor.left_out("Li \u738b", redactor.Profile([li], []))
+    found = redactor.detect([redactor.Word(0, 0, 12, 10, "\u738b")], redactor.Profile([li], []))
+    assert [f.kind for f in found] == ["name"]
+    shown = redactor.Profile([redactor.Person("Li \u738b", "Taxpayer", True), redactor.Person("\u738b\u4f1f", "Spouse", True)], [])
+    for name in ("\u738b", "\u738b\u4f1f"):
+        labels = [f.label for f in redactor.detect([redactor.Word(0, 0, 12, 10, name)], shown)]
+        assert labels and not any("\u738b" in x for x in labels), labels
+        assert "\u738b" not in redactor.redacted_name(name + "_2025", shown)
+    assert redactor.left_out("Li \u738b", redactor.Profile([redactor.Person("Li Ng", "Taxpayer")], [])) == {"\u738b"}
+
+
+def test_an_everyday_surname_beside_a_year_leaves_the_file_name():
+    profile = redactor.Profile([redactor.Person("Will Grant", "Taxpayer")], [])
+    assert "grant" not in redactor.redacted_name("grant2025", profile).lower()
+    assert "2025" in redactor.redacted_name("return 2025", profile)
+
+
+def test_a_surname_like_a_legal_form_is_not_dropped():
+    page = table_of("Alice Co")
+    assert [n for _, n, _ in unlisted(page, redactor.Person("Alice Jones", "Taxpayer"))] == ["Alice Co"]
+
+
+def test_stopping_between_pages_that_need_turning(tmp_path):
+    class Enough(Exception):
+        pass
+    doc = pymupdf.open()
+    doc.new_page()
+    src, calls = redactor.Document(doc.tobytes()), []
+
+    def going():
+        calls.append(1)
+        if len(calls) == 3:
+            raise Enough
+    with pytest.raises(Enough):
+        src.read_page(0, [], going)

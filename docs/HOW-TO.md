@@ -116,7 +116,8 @@ yellow. The full check afterwards looks harder, so it may hide more than you see
 
 - *People:* is everyone there and spelled as printed? Click a name to see where it appears.
   Under it you see who the person is, such as the taxpayer, a dependent or the preparer. If it says
-  **Not found on the return**, check the spelling. The black label is what will be shown
+  **Not found on the return**, check the spelling. A name that runs over two lines can say this too, and
+  is usually still hidden. The black label is what will be shown
   instead. Press **Change** and untick **Show the first letters** to use a label of your own,
   such as `Child A`. That is more private, and worth doing for children.
 - *Businesses and trusts:* the business a return or K-1 is about. It's hidden wherever the
@@ -124,7 +125,8 @@ yellow. The full check afterwards looks harder, so it may hide more than you see
 - **Don't hide** takes an entry off the list, so it may stay visible. **Undo** brings it back.
 - *Something missing?* Add a person, a business or any other text, such as a username or an
   account nickname.
-- *Employers, payers and firms:* tick **Hide** for any you don't want seen.
+- *Employers, payers and firms:* tick **Hide** for any you don't want seen. When you click one that
+  isn't ticked, a dashed outline on the return shows where it stays visible.
 - *Hidden automatically:* SSNs, account numbers, phones and similar need nothing from you.
   Press **Change this** to leave a kind visible, or to choose **Hide every SSN digit** if you
   don't need the last 4 to tell people apart.
@@ -202,6 +204,8 @@ digits of SSNs, and labels you typed. Keep it private too.
 - **Signatures** with no printed "signature" label nearby
 - **Names that are also everyday words,** such as Will, Grant or An, when printed in small
   letters away from the rest of the name
+- **Names that end in, or consist of, words from tax headings,** such as Royalty Holding. They look
+  just like a heading, so check that anyone with such a name is on the list in full
 - **A 4-digit PIN** printed again without the word "PIN" beside it
 - **Unusual street names** with no "St" or "Ave", away from an address box
 
