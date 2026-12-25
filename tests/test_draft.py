@@ -374,3 +374,13 @@ def test_headings_are_not_people():
 def test_first_name_box_accepts_any_name():
     words = [redactor.Word(60 * i, 0, 60 * i + 50, 10, t) for i, t in enumerate(["Royalty", "Holding"])]
     assert redactor.person_name(words, labelled=True) == "Royalty Holding" and redactor.person_name(words) is None
+
+
+def test_surnames_that_are_also_form_words():
+    d = drafted(lambda p: top(p, "Mary", "Street", "Ann", "Town"))
+    assert [n for _, n in d.people] == ["Mary Street", "Ann Town"]
+    words = lambda s: [redactor.Word(60 * i, 0, 60 * i + 50, 10, t) for i, t in enumerate(s.split())]
+    assert redactor.split_couple(words("Mary Street")) == ["Mary Street"]
+    assert redactor.split_couple(words("Ben & Mary Post")) == ["Ben Post", "Mary Post"]
+    for label in ("Street", "Street Address", "City Town", "Post Office Address", "Home Address", "Foreign Country Name"):
+        assert redactor.person_name(words(label), labelled=True) is None and not redactor.split_couple(words(label)), label

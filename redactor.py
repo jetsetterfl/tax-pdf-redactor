@@ -1211,6 +1211,8 @@ tax than the this to town trust united wages your zip relationship daughter son 
 phone identifying partner partners partnership shareholder beneficiary officer entity individual fiduciary
 percent percentage time devoted stock owned line schedule part item instructions corporation representative
 """.split())
+# Form words that are also surnames, accepted after a first name in a box for a name: "Mary Street"
+SURNAMES = {"street", "town", "post", "son", "to", "or", "stock", "here", "line", "part", "case", "trust"}
 # Headings of statements and worksheets. Words that are also surnames, such as Price, Gross or Key, are
 # left out, and one of these words alone never rules out a name: "Royalty Jones".
 HEADING_WORDS = set("""
@@ -1264,17 +1266,21 @@ def is_heading(tokens: list[str]) -> bool:
     return 2 * sum(map(heading_word, real)) > len(real)
 
 
-def person_name(words: list[Word], labelled: bool = False) -> str | None:
+def person_name(words: list[Word], labelled: bool = False, named: bool = False) -> str | None:
     """The words as a person's name, or None if they do not look like one. `labelled` means they
-    stand in a box for a first or last name, where a heading is not expected."""
+    stand in a box for a first or last name, where a heading is not expected, and `named` that
+    they stand in a box for a whole name."""
     toks, cut = [], False
-    for w in words:
+    for n, w in enumerate(words):
         t = w.text.strip("|[](){}:;,.*_\u2014-")
         if toks and t.lower() in TITLES:
             break
         if len(t) > 1 and any(c.isdigit() for c in t):
             break  # an SSN or amount: the name has ended
-        if t.lower() in FORM_WORDS:
+        surname = ((labelled or named) and t.lower() in SURNAMES and t[:1].isupper()
+                   and any(len(x) > 1 and not heading_word(x) for x in toks)
+                   and not any(x.text.lower().strip(",.") in FORM_WORDS for x in words[n + 1:]))
+        if t.lower() in FORM_WORDS and not surname:
             if toks and heading_word(toks[-1]) and sum(len(x) > 1 and not heading_word(x) for x in toks) > 1:
                 cut = True  # "Marisol Okonkwo Total Income": the next column after a complete name
                 break
@@ -1301,7 +1307,7 @@ def split_couple(words: list[Word]) -> list[str]:
             parts.append([])
         else:
             parts[-1].append(w)
-    names = [n for n in map(person_name, parts) if n]
+    names = [n for n in (person_name(p, named=True) for p in parts) if n]
     if len(names) > 1:
         last = names[-1].split()[-1]
         names = [n if len([t for t in n.split() if len(t) > 1]) > 1 else f"{n} {last}" for n in names]
@@ -1452,7 +1458,7 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                 if re.search(r"name of (?:pr|the designated|designated)", m[0], re.I):
                     # This one is also filled in beside the label, on the same line.
                     beside = [w for w in row.words[phrase_end(row, own[-1]) + 1:]][:4]
-                    if beside and not is_form_text(beside) and person_name(beside):
+                    if beside and not is_form_text(beside) and split_couple(beside):
                         people += [("Person", n) for n in split_couple(beside)]
                         continue
                 i = phrase_start(row, own[0])
@@ -1546,6 +1552,23 @@ def name_key(name: str) -> tuple[str, str]:
     return toks[0], toks[-1]
 
 
+def middles(name: str) -> list[str]:
+    toks = [norm(t) for t in name.split()]
+    return [t for t in toks if t and t not in {"jr", "sr", "ii", "iii", "iv"}][1:-1]
+
+
+def adds_nothing(name: str, to: str) -> bool:
+    """Is every middle name in `name` also in `to`? An initial is enough only for an initial."""
+    return all(any(alike(m, t) or len(m) == 1 and t.startswith(m) for t in middles(to)) for m in middles(name))
+
+
+def one_person(a: str, b: str) -> bool:
+    """Can two names with the same first and last name be one person? "John A Smith" can be "John Alan
+    Smith" or "John Smith", but "John Brian Smith" is someone else."""
+    return adds_nothing(a, b) or adds_nothing(b, a) or all(
+        alike(x, y) or min(len(x), len(y)) == 1 and x[0] == y[0] for x, y in zip(middles(a), middles(b)))
+
+
 def entity_key(name: str) -> tuple[str, str]:
     return "business", "".join(k for k, _ in entity_words(name))
 
@@ -1574,7 +1597,8 @@ def make_draft(documents: list[list[PageState]]) -> Draft:
         # OCR re-reads the same words: skip its misspellings of names we have exactly.
         for role, name in scanned:
             a = key_of(role, name)
-            if not any(alike(a[0], b[0]) and alike(a[1], b[1]) for b in (key_of(*x) for x in native)):
+            if not any(alike(a[0], b[0]) and alike(a[1], b[1]) and (role == "Business" or adds_nothing(name, x[1]))
+                       for x in native for b in [key_of(*x)]):
                 people.append((role, name))
         d.orgs += orgs + [o for o in orgs2 if not any(alike(norm(o), norm(x)) for x in orgs)]
 
@@ -1596,11 +1620,15 @@ def make_draft(documents: list[list[PageState]]) -> Draft:
             if f.kind in {"ssn", "account"} and len(f.secret) >= 5:
                 d.numbers.setdefault(f.secret, f.kind)
 
-    seen = set()
+    seen: dict[tuple[str, str], list[int]] = {}
     for role, name in sorted(people, key=lambda x: ROLES.index(x[0])):  # stable: best role first
-        if key_of(role, name) not in seen:
-            seen.add(key_of(role, name))
+        same = seen.setdefault(key_of(role, name), [])
+        known = next((i for i in same if role == "Business" or one_person(name, d.people[i][1])), None)
+        if known is None:
+            same.append(len(d.people))
             d.people.append((role, name))
+        elif role != "Business" and not adds_nothing(name, d.people[known][1]):
+            d.people[known] = (d.people[known][0], name)  # the fuller name, so its middle name is hidden too
     d.orgs = [o for o in d.orgs if entity_key(o) not in seen]
     for items in (d.streets, d.orgs):
         unique = {norm(x): x for x in reversed(items) if norm(x)}
@@ -1893,16 +1921,25 @@ def places(rows: list[Row], person: Person | None = None, text: str = "") -> lis
 
 
 def unlisted_names(pages: list[PageState], profile: Profile, draft: Draft | None = None) -> list[tuple[str, str, list[int]]]:
-    """Names in this return that the list does not cover, for instance after a typo or with an older list."""
-    parts = {norm(t) for x in [*(p.name for p in profile.people), *profile.literals] for t in x.split()}
+    """Names in this return that the list does not cover, for instance after a typo or with an older list.
+    A name without pages could not be found on any page: hidden by something else, or unreadable."""
     out = []
     for person in draft_people(draft or make_draft([pages])):
-        missing = {norm(t) for t in person.name.split()} - parts - LEGAL_FORMS
+        # Ask what the list would really hide: a phrase on it does not hide its single words.
+        words = [Word(9 * i, 0, 9 * i + 8, 10, t) for i, t in enumerate(person.name.split())]
+        hits = [r for f in detect(words, profile) if f.kind in {"name", "custom"} for r in f.rects]
+        missing = {norm(w.text) for w in words if not covered(w, hits)} - LEGAL_FORMS
         missing = {t for t in missing if len(t) > 1}
         if missing:
-            out.append((person.label, person.name, [n for n, p in enumerate(pages, 1) if not p.withheld
-                        and any(norm(w.text) in missing for w in [*p.visible, *p.kept()])]))
+            out.append((person.label, person.name,
+                        [n for n, p in enumerate(pages, 1) if not p.withheld and still_shows(p, missing)]))
     return out
+
+
+def still_shows(p: PageState, parts: set[str]) -> bool:
+    """Is one of these words left on the redacted page? OCR can misread it, so the PDF's own words count too."""
+    return (any(norm(w.text) in parts for w in p.visible)
+            or any(norm(w.text) in parts and not covered(w, p.rects) for w in p.native))
 
 
 def unlisted_note(count: int) -> str:

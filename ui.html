@@ -294,6 +294,7 @@ const call = (path, options = {}) => fetch(path, {...options, headers: {...optio
 // Says which document this window is showing, so it can never act on one opened elsewhere
 let showing = "";
 const mine = () => ({"X-Doc": showing});
+let job = null;  // the work this window started, or found running when it opened: the only work it may stop
 
 function el(tag, props = {}, ...kids) {
   const e = Object.assign(document.createElement(tag), props);
@@ -311,7 +312,7 @@ function show(next) {
 }
 function fail(text) { $("errorText").textContent = text ? text[0].toUpperCase() + text.slice(1) + "." : ""; $("error").hidden = !text; }
 $("dismiss").onclick = () => fail("");
-$("stop").onclick = () => call("/api/stop", {method: "POST", body: ""});
+$("stop").onclick = () => call("/api/stop", {method: "POST", body: "", headers: {"X-Job": job}});
 
 let began = null;  // when the current run of pages started, to estimate what is left
 function progress() {
@@ -327,7 +328,7 @@ function progress() {
     if (p[0] - began.done >= 5 && left > .75) text += `, about ${plural(Math.ceil(left), "minute")} left for this step`;
   }
   if ($("working").textContent !== text) $("working").textContent = text;
-  $("stop").hidden = /window that opened|^(Saving|Stopping|Closing)/.test(state.message);
+  $("stop").hidden = !job || job !== state.job || /window that opened|^(Saving|Stopping|Closing)/.test(state.message);
 }
 
 async function wait() {
@@ -337,6 +338,7 @@ async function wait() {
     if (r.status === 403) { fail("this window has expired. Open Tax PDF Redactor again from the terminal or its icon"); break; }
     const now = await r.json();
     state = now.busy ? {...state, ...now} : now;  // the last result stays usable during the work
+    job ??= state.job;
     progress();
     $("work").hidden = !state.busy;
     if (!state.busy) break;
@@ -346,13 +348,14 @@ async function wait() {
   for (const b of document.querySelectorAll(".go,.second")) b.disabled = false;
 }
 async function send(path, options) {
-  fail("");
+  fail(""); job = "";
   for (const b of document.querySelectorAll(".go,.second")) b.disabled = true;
   state.progress = null; state.message = "Starting"; progress(); $("work").hidden = false;
   let problem = "";
   try {
     const r = await call(path, {method: "POST", ...options});
-    if (!r.ok) problem = (await r.json().catch(() => ({}))).error || "the request was refused";
+    const said = await r.json().catch(() => ({}));
+    if (r.ok) job = said.job; else problem = said.error || "the request was refused";
   } catch { problem = "Tax PDF Redactor was closed. Start it again to continue"; }
   await wait();
   if (problem || state.error) { fail(problem || state.error); return false; }

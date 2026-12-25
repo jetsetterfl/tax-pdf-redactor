@@ -883,3 +883,43 @@ def test_many_headings_do_not_end_the_search_for_names():
     # The column can be narrower than the name, so "LLC" is not always seen.
     assert found == [("Business", "Real Estate Investments"), ("Business", "Capital Investment Partners"),
                      ("Business", "Property Holding Trust"), ("Person", "Dev Price")], found
+
+
+def table_of(*names):
+    page = pymupdf.open().new_page()
+    for n, name in enumerate(("Name of partner", *names)):
+        page.insert_text((40, 100 + 14 * n), name, fontsize=9)
+    return redactor.PageState([redactor.Word(*w[:5]) for w in page.get_text("words")], [])
+
+
+def test_people_who_differ_only_in_the_middle_are_both_listed():
+    def names(*lines):
+        return [n for _, n in redactor.make_draft([[table_of(*lines)]]).people]
+    assert names("John Alan Smith", "John Brian Smith") == ["John Alan Smith", "John Brian Smith"]
+    assert names("John Smith", "John Alan Smith", "John A Smith") == ["John Alan Smith"]
+    assert names("John A Smith", "John B Smith") == ["John A Smith", "John B Smith"]
+
+
+def unlisted(page, *people, literals=()):
+    return redactor.unlisted_names([page], redactor.Profile(list(people), list(literals)))
+
+
+def test_a_phrase_on_the_list_does_not_cover_its_single_words():
+    page = table_of("Zelda Smith")
+    mary = redactor.Person("Mary Smith", "Taxpayer")
+    assert [n for _, n, _ in unlisted(page, mary, literals=["Zelda Jones"])] == ["Zelda Smith"]
+    acme = redactor.Person("Zelda Quist Holdings LLC", "Business", True, True)
+    assert [n for _, n, _ in unlisted(page, mary, acme)] == ["Zelda Smith"]
+    assert not unlisted(page, mary, literals=["Zelda Smith"])
+    assert not unlisted(page, mary, literals=["Zelda"])
+    assert not unlisted(page, redactor.Person("Zelda Smith", "Person"))
+
+
+def test_page_of_a_missing_name_is_known_when_ocr_misspells_it():
+    page = table_of("Zelda Quackenbush")
+    page.visible = [redactor.Word(w.x0, w.y0, w.x1, w.y1, {"Zelda": "Ze1cla", "Quackenbush": "Quaclcenhush"}.get(w.text, w.text), True)
+                    for w in page.native]
+    assert unlisted(page, redactor.Person("Mary Smith", "Taxpayer"))[0][2] == [1]
+    page.findings = [redactor.Finding("custom", "[REMOVED]", [pymupdf.Rect(0, 104, 600, 130)], by_hand=True)]
+    page.visible = [w for w in page.visible if w.y1 < 104]
+    assert unlisted(page, redactor.Person("Mary Smith", "Taxpayer"))[0][2] == []
