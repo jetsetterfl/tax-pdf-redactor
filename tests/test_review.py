@@ -863,3 +863,10 @@ def test_official_1040_details():
     assert found == [("ssn", "987654322", "XXX-XX-4322"), ("ssn", "987654323", "XXX-XX-4323")]
     names = redactor.detect(lay("Bram", "Okonkwo"), redactor.Profile([redactor.Person("Bram Okonkwo", "Child", True)], []))
     assert [(f.text, f.label) for f in names] == [("Bram", "Br***"), ("Okonkwo", "Ok***")]
+
+
+def test_table_with_headings_and_people():
+    page = lay("Name of partner | Passive Activity Type | Section A Increases", "Passive Activity TypeNot | 1,250",
+               "Marisol Okonkwo | Rental | 3,400", "Section A Increases | 900", "Dev Price | Other | 1,100")
+    people = [n for _, n in redactor.find_people(redactor.make_rows(page))[0]]
+    assert people == ["Marisol Okonkwo", "Dev Price"], people

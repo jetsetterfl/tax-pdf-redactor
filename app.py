@@ -261,6 +261,7 @@ def parse_request(body: dict, pages: int):
 
 def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
     token, session = secrets.token_urlsafe(24), Session()
+    page = PAGE.read_text(encoding="utf-8")  # once, so an update while running cannot mix two versions
 
     class Handler(BaseHTTPRequestHandler):
         server_version, sys_version = "TaxPdfRedactor", ""
@@ -304,7 +305,7 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                 csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
                        "img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
                        "frame-ancestors 'none'")
-                html = PAGE.read_text(encoding="utf-8").replace("{{nonce}}", nonce)
+                html = page.replace("{{nonce}}", nonce)
                 self.reply(200, html.encode(), "text/html; charset=utf-8",
                            [("Content-Security-Policy", csp)])
             elif self.path.startswith("/api/hello/"):  # prove who we are without the secret being sent

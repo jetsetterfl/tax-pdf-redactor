@@ -1211,6 +1211,29 @@ tax than the this to town trust united wages your zip relationship daughter son 
 phone identifying partner partners partnership shareholder beneficiary officer entity individual fiduciary
 percent percentage time devoted stock owned line schedule part item instructions corporation representative
 """.split())
+# Headings of statements and worksheets. Words that are also surnames, such as Price, Gross or Key, are left out.
+HEADING_WORDS = set("""
+accelerated account accounts accrual accrued accumulated active activities activity additional additions adjusted
+adjustment adjustments allocable allocated allocation allowable allowed alternative amortization amounts analysis
+annual applicable asset assets at-risk attach attached attachment balance balances basis before beginning books
+bulletin business businesses calculation campaign capital carried carryback carryforward carryforwards carryover
+carryovers category caution charitable column combine combined complete computation contributed contribution
+contributions costs credits cumulative debts decrease decreases deductible deduction deductions deferred deficit
+depletion depreciation description detail details disallowed disposed disposition dispositions distribution
+distributions distributive dividend dividends domestic during earned earnings election eligible ending enter
+estimated excess exclusion exempt expense expenses explanation filing financial fiscal guaranteed holding
+identification increase increases information intangible interest internal inventory investment investments
+itemized liabilities liability limitation limitations limited loans loss losses material maximum method minimum
+miscellaneous nonbusiness nondeductible nonpassive nonqualified nonrecourse not notes official only operating
+operations ordinary other owned ownership owe paid participation partial passive payable payment payments personal
+portfolio practitioner proceeds production profit profits property proprietorship qualified quarter rata ratable
+realized receivable recognized reconciliation recourse reduction reimbursed related remaining rental rentals
+reported required research reserved responsibilities retained returns revenue royalties royalty schedules section
+sections securities separately sequence service services short-term long-term statement statements status
+subchapter subtotal summary supplemental suspended tangible tax-exempt taxable taxes taxpayer total totals trade
+transaction transactions type types unadjusted unallowed undistributed unrealized unrecaptured unreimbursed
+unrelated unused vehicle was were withheld withholding worksheet worksheets year years yes
+""".split())
 TITLES = {"trustee", "executor", "executrix", "administrator", "fiduciary", "president", "secretary", "treasurer",
           "owner", "manager", "member", "cpa", "esq", "ea", "ceo", "cfo", "director"}
 PARTICLES = {"de", "la", "del", "der", "den", "van", "von", "da", "dos", "di", "bin", "al", "el", "y"}
@@ -1234,7 +1257,13 @@ def person_name(words: list[Word]) -> str | None:
             break
         if len(t) > 1 and any(c.isdigit() for c in t):
             break  # an SSN or amount: the name has ended
+        # Some programs print headings with the spaces lost: "TypeNot"
+        parts = {t.lower(), *(x.lower() for x in re.findall(r"[A-Z][a-z]+", t))}
         if t.lower() in FORM_WORDS:
+            return None
+        if parts & HEADING_WORDS:
+            if sum(len(x) > 1 for x in toks) > 1:
+                break  # a heading beside a name that is already complete
             return None
         if t.lower() in PARTICLES or (t[:1].isupper() and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
             toks.append(t)
