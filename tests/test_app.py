@@ -207,3 +207,29 @@ def test_name_that_is_still_visible_is_named_on_screen_only(server, tmp_path):
     assert not any("not on your list" in q["text"] for q in result["questions"])
     report = server("GET", "/api/report")[1].decode()
     assert "not on your list" in report and "Marisol" not in report
+
+
+def test_list_shows_where_each_entry_is_printed(server, tmp_path):
+    path = make(tmp_path / "r.pdf")
+    server("POST", "/api/open", path.read_bytes(), X_Name="r.pdf")
+    s = server.settle()
+    draft = s["draft"]
+    assert server("GET", "/api/original/0")[1][:2] == b"\xff\xd8" and len(draft["sizes"]) == draft["pages"]
+    assert draft["counts"]["ssn"] >= 2 and {f["kind"] for f in draft["found"]} >= {"ssn"}
+    asked = [{"name": draft["people"][0]["name"]}, {"text": draft["streets"][0]}, {"name": "Zebulon Quist"}, {"text": ""}]
+    code, body, _ = server("POST", "/api/places", json.dumps(asked))
+    person, street, nobody, empty = json.loads(body)["places"]
+    assert code == 200 and person and street and not nobody and not empty
+    page = pymupdf.open(path)[person[0][0] - 1]
+    x0, y0, x1, y1 = person[0][1:]
+    here = page.get_text(clip=pymupdf.Rect(x0 * page.rect.width, y0 * page.rect.height, x1 * page.rect.width, y1 * page.rect.height))
+    assert any(part in here.lower() for part in draft["people"][0]["name"].lower().split())
+    assert server("POST", "/api/places", "{")[0] == 400
+    server("POST", "/api/clear", "")
+    assert server("GET", "/api/original/0")[0] == 404 and server("POST", "/api/places", "[]")[0] == 409
+
+
+def test_original_pages_need_the_secret(server, tmp_path):
+    server("POST", "/api/open", make(tmp_path / "r.pdf").read_bytes(), X_Name="r.pdf")
+    server.settle()
+    assert server("GET", "/api/original/0", X_Redactor_Key="wrong")[0] == 403

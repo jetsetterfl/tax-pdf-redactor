@@ -1222,6 +1222,7 @@ class Draft:
     streets: list[str] = field(default_factory=list)
     orgs: list[str] = field(default_factory=list)      # suggested only, stay visible
     numbers: dict[str, str] = field(default_factory=dict)  # digits -> kind
+    found: list[tuple[int, Finding]] = field(default_factory=list)  # page index and what its own shape or label gives away
 
 
 def person_name(words: list[Word]) -> str | None:
@@ -1503,22 +1504,30 @@ def key_of(role: str, name: str) -> tuple[str, str]:
     return entity_key(name) if role == "Business" else name_key(name)
 
 
+def same_place(a: pymupdf.Rect, b: pymupdf.Rect) -> bool:
+    """Neighbouring lines can touch, so touching is not enough."""
+    return (a & b).get_area() > 0.4 * min(a.get_area(), b.get_area())
+
+
 def make_draft(documents: list[list[PageState]]) -> Draft:
     """Work out who and what a set of documents is about."""
     d, nobody = Draft(), Profile([], [])
     people: list[tuple[str, str]] = []
-    for page in (p for pages in documents for p in pages):
+    for n, page in enumerate(p for pages in documents for p in pages):
         native, orgs = find_people(make_rows(page.native))
         scanned, orgs2 = find_people(make_rows(page.ocr))
         people += native
         # OCR re-reads the same words: skip its misspellings of names we have exactly.
-        for role, n in scanned:
-            a = key_of(role, n)
+        for role, name in scanned:
+            a = key_of(role, name)
             if not any(alike(a[0], b[0]) and alike(a[1], b[1]) for b in (key_of(*x) for x in native)):
-                people.append((role, n))
+                people.append((role, name))
         d.orgs += orgs + [o for o in orgs2 if not any(alike(norm(o), norm(x)) for x in orgs)]
 
         found, found_ocr = detect(page.native, nobody), detect(page.ocr, nobody)
+        for f in (*found, *found_ocr):  # OCR finds the same things again
+            if not any(m == n and g.kind == f.kind and any(same_place(a, b) for a in f.rects for b in g.rects) for m, g in d.found):
+                d.found.append((n, f))
 
         def streets(fs):
             return [f.text.strip(" ,.;|") for f in fs
@@ -1802,6 +1811,31 @@ def unused_entries(pages: list[PageState], profile: Profile) -> list[str]:
         if n and not any(n in row.norm for row in rows):
             unused.append(lit)
     return unused
+
+
+def places(rows: list[Row], person: Person | None = None, text: str = "") -> list[pymupdf.Rect]:
+    """Where one entry of the list is printed, to show a person before anything is blacked out."""
+    name = person.name if person else text
+    keys = [norm(t).translate(FOLD) for t in re.split(r"[\s\-\u2010-\u2015]+", name)]
+    # Rows without at least half of one of its words cannot match, not even with a misread letter.
+    parts = {h for k in keys if len(k) > 1 for h in ((k[:len(k) // 2], k[len(k) // 2:]) if len(k) > 5 else (k,))}
+    whole = norm(name).translate(FOLD)
+    out: list[pymupdf.Rect] = []
+    for row in rows:
+        if not whole or not any(p in row.norm for p in parts or {whole}):
+            continue
+        if person:
+            hits = [idx for idx, _ in (*name_hits(row, [person]), *entity_hits(row, [person]))]
+        else:
+            loose = sum(c.isdigit() for c in text) >= 5
+            hits = [sorted(set(row.norm_owner[m.start():m.end()])) for m in re.finditer(re.escape(whole), row.norm)
+                    if loose or m.start() in row.norm_starts and m.end() in row.norm_ends]
+        for idx in hits:
+            box = pymupdf.Rect(min(row.words[i].x0 for i in idx), min(row.words[i].y0 for i in idx),
+                               max(row.words[i].x1 for i in idx), max(row.words[i].y1 for i in idx))
+            if not any(same_place(box, r) for r in out):
+                out.append(box)
+    return out
 
 
 def unlisted_names(pages: list[PageState], profile: Profile, draft: Draft | None = None) -> list[tuple[str, str, list[int]]]:

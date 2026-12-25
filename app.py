@@ -55,6 +55,8 @@ class Session:
         self.folder: Path | None = None  # where the original is, when we know
         self.saved, self.cancelled = "", False
         self.last = None  # the list and boxes as last sent, so a page refresh loses nothing
+        self.originals: list[bytes] = []  # pictures of the pages as they are, to show beside the list
+        self.rows, self.shapes = [], []
         self.applied = None  # the list and boxes the current result was made with
         self.progress = None  # pages finished and pages to do
         self.stopping = self.closing = False
@@ -126,7 +128,15 @@ class Session:
     def read(self, password: str):
         self.src, self.pages = redactor.read_document(self.raw, password, self.log, self.step)
         self.raw = b""
-        self.draft = redactor.make_draft([self.pages])
+        draft = redactor.make_draft([self.pages])
+        self.log("Drawing the pages")
+        pictures = []
+        for n, page in enumerate(self.src.doc):
+            pictures.append(page.get_pixmap(dpi=round(self.src.dpi(n, 150)), alpha=False).tobytes("jpeg", jpg_quality=75))
+            self.step(len(pictures), len(self.pages))
+        self.originals, self.shapes = pictures, [page.rect for page in self.src.doc]
+        self.rows = [[r for words in (p.native, p.ocr) for r in redactor.make_rows(words)] for p in self.pages]
+        self.draft = draft
         self.phase = "list"
 
     def save(self, what: str):
@@ -179,6 +189,19 @@ class Session:
         self.save_name = redactor.redacted_name(Path(self.name).stem, profile)
         self.result, self.phase = result, "result"
 
+    def spot(self, n: int, r) -> list[float]:
+        """An area as page number and fractions of the page."""
+        w, h = self.shapes[n].width, self.shapes[n].height
+        return [n + 1, *(round(v, 4) for v in (r.x0 / w, r.y0 / h, r.x1 / w, r.y1 / h))]
+
+    def places(self, entries: list[dict]) -> list[list[list[float]]]:
+        out = []
+        for e in entries:
+            person = redactor.Person(str(e["name"]), "", True, e.get("entity") is True) if "name" in e else None
+            out.append([self.spot(n, r) for n, rows in enumerate(self.rows)
+                        for r in redactor.places(rows, person, str(e.get("text", "")))])
+        return out
+
     def state(self) -> dict:
         out = {"phase": self.phase, "busy": self.busy, "message": self.message,
                "error": self.error, "locked": self.locked, "name": self.name, "doc": self.doc,
@@ -196,6 +219,11 @@ class Session:
                 "unread": [n for n, p in enumerate(self.pages, 1) if p.withheld],
                 "numbers": [f"SSN XXX-XX-{k[-4:]}" if v == "ssn" else f"Account ending {k[-2:]}"
                             for k, v in d.numbers.items()]}
+            out["draft"]["found"] = [{"kind": f.kind, "spots": [self.spot(n, r) for r in f.rects]} for n, f in d.found]
+            seen = {(f.kind, f.value or redactor.norm(f.text) or n) for n, f in d.found}
+            out["draft"]["counts"] = {k: sum(kind == k for kind, _ in seen) for k in redactor.KINDS
+                                      if any(kind == k for kind, _ in seen)}
+            out["draft"]["sizes"] = [[r.width, r.height] for r in self.shapes]
             out["kinds"] = {k: v for k, v in redactor.KINDS.items() if k not in {"name", "custom"}}
         if self.result:
             out["result"] = {
@@ -288,9 +316,9 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                 self.reply(200, session.result.data, "application/pdf")
             elif self.path == "/api/report" and session.result:
                 self.reply(200, redactor.report_text(session.save_name, session.result).encode(), "text/plain")
-            elif self.path.startswith("/api/page/"):
+            elif self.path.startswith(("/api/page/", "/api/original/")):
                 n = self.path.rsplit("/", 1)[1]
-                images = session.images
+                images = session.images if self.path.startswith("/api/page/") else session.originals
                 if n.isdigit() and int(n) < len(images):
                     self.reply(200, images[int(n)], "image/jpeg")
                 else:
@@ -327,6 +355,13 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                 if not NATIVE and session.folder is None:
                     return self.reply(404)
                 ok = session.start(session.save, self.path.rsplit("/", 1)[1])
+            elif self.path == "/api/places":
+                if session.busy or not session.pages:
+                    return self.json({"error": "no document is ready"}, 409)
+                try:
+                    return self.json({"places": session.places(json.loads(body))})
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    return self.json({"error": "the list could not be read"}, 400)
             elif self.path == "/api/redact":
                 if session.busy or not session.pages:
                     return self.json({"error": "no document is ready"}, 409)

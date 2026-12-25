@@ -4,7 +4,7 @@
 
 First public version.
 
-- Drafts the list of people, businesses and streets from the return, for you to check.
+- Drafts the list of people, businesses and streets, for you to check beside the return itself.
 - Local page that goes through the return page by page, with a report, open questions and boxes drawn by hand.
 - Personal returns, W-2, 1099, Schedule K-1 (1065, 1120-S, 1041) and business returns.
 - Runs on Mac, Windows and Linux.
