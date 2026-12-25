@@ -8,6 +8,8 @@ goes in the folder the original came from.
 from __future__ import annotations
 
 import argparse
+import difflib
+import hashlib
 import hmac
 import json
 import os
@@ -30,6 +32,10 @@ PAGE = Path(__file__).resolve().parent / "ui.html"
 NATIVE = dialogs.available()
 
 
+class Stopped(Exception):
+    """The person asked to stop the work in progress."""
+
+
 class Session:
     """The one document being worked on. One job runs at a time."""
 
@@ -49,6 +55,11 @@ class Session:
         self.folder: Path | None = None  # where the original is, when we know
         self.saved, self.cancelled = "", False
         self.last = None  # the list and boxes as last sent, so a page refresh loses nothing
+        self.originals: list[bytes] = []  # pictures of the pages as they are, to show beside the list
+        self.rows, self.shapes = [], []
+        self.applied = None  # the list and boxes the current result was made with
+        self.progress = None  # pages finished and pages to do
+        self.stopping = self.closing = False
 
     def start(self, job, *args) -> bool:
         with self.lock:
@@ -56,12 +67,15 @@ class Session:
                 return False
             self.busy, self.error, self.locked, self.message = True, "", False, "Starting"
             self.saved, self.cancelled = "", False
+            self.progress, self.stopping, self.closing = None, False, False
         threading.Thread(target=self._run, args=(job, *args), daemon=True).start()
         return True
 
     def _run(self, job, *args):
         try:
             job(*args)
+        except Stopped:
+            self.cancelled = True
         except redactor.NeedsPassword as e:
             self.locked, self.error = True, str(e)
         except redactor.RedactionError as e:
@@ -71,10 +85,30 @@ class Session:
         except Exception as e:  # never show details that could hold private text
             self.error = f"unexpected problem ({type(e).__name__})"
         finally:
-            self.busy = False
+            with self.lock:
+                if self.closing or self.stopping and not self.draft:
+                    self.reset()
+                    self.cancelled = True
+                self.busy = False
+
+    def stop(self, close: bool = False):
+        """Stop after the page in hand. With `close`, forget the document too."""
+        with self.lock:
+            if self.busy:
+                self.stopping, self.closing = True, self.closing or close
+                self.message, self.progress = "Closing" if self.closing else "Stopping", None
+            elif close:
+                self.reset()
 
     def log(self, text):
-        self.message = text.strip().rstrip(".").capitalize()
+        if self.stopping:
+            raise Stopped
+        self.message, self.progress = text.strip().rstrip(".").capitalize(), None
+
+    def step(self, done: int, total: int):
+        if self.stopping:
+            raise Stopped
+        self.progress = [done, total]
 
     def pick(self):
         self.message = "Choose your PDF in the window that opened"
@@ -85,14 +119,24 @@ class Session:
         self.open(path.read_bytes(), path.name, path.parent)
 
     def open(self, data: bytes, name: str, folder: Path | None = None):
+        if self.stopping:
+            raise Stopped
         self.reset()
         self.raw, self.name, self.folder, self.doc = data, name, folder, secrets.token_hex(8)
         self.read("")
 
     def read(self, password: str):
-        self.src, self.pages = redactor.read_document(self.raw, password, self.log)
+        self.src, self.pages = redactor.read_document(self.raw, password, self.log, self.step)
         self.raw = b""
-        self.draft = redactor.make_draft([self.pages])
+        draft = redactor.make_draft([self.pages])
+        self.log("Drawing the pages")
+        pictures = []
+        for n, page in enumerate(self.src.doc):
+            pictures.append(page.get_pixmap(dpi=round(self.src.dpi(n, 150)), alpha=False).tobytes("jpeg", jpg_quality=75))
+            self.step(len(pictures), len(self.pages))
+        self.originals, self.shapes = pictures, [page.rect for page in self.src.doc]
+        self.rows = [[r for words in (p.native, p.ocr) for r in redactor.make_rows(words)] for p in self.pages]
+        self.draft = draft
         self.phase = "list"
 
     def save(self, what: str):
@@ -128,25 +172,44 @@ class Session:
             self.saved += f". An earlier {wanted.name} was already there and was kept, so take care to use the new one"
 
     def redact(self, profile, keep, ssn, boxes):
-        self.result, self.images, self.phase = None, [], "list"
+        # The last result stays as it is until this one is complete.
+        sent = self.last
         rects = {n: [pymupdf.Rect(b[0] * r.width, b[1] * r.height, b[2] * r.width, b[3] * r.height)
                      for b in areas]
                  for n, areas in boxes.items() for r in [self.src.doc[n].rect]}
-        result = redactor.redact_document(self.src, self.pages, profile, keep, ssn, rects, self.log)
-        self.message = "Drawing the pages"
-        done = pymupdf.open(stream=result.data)
-        self.images = [p.get_pixmap(dpi=120).tobytes("jpeg", jpg_quality=80) for p in done]
-        self.sizes = [[p.rect.width, p.rect.height] for p in done]
+        result = redactor.redact_document(self.src, self.pages, profile, keep, ssn, rects, self.log, self.step)
+        self.log("Drawing the pages")
+        images = []
+        with pymupdf.open(stream=result.data) as done:
+            for p in done:
+                images.append(p.get_pixmap(dpi=170).tobytes("jpeg", jpg_quality=80))
+                self.step(len(images), len(done))
+            self.sizes = [[p.rect.width, p.rect.height] for p in done]
+        self.images, self.applied = images, sent
         self.save_name = redactor.redacted_name(Path(self.name).stem, profile)
         self.result, self.phase = result, "result"
+
+    def spot(self, n: int, r) -> list[float]:
+        """An area as page number and fractions of the page."""
+        w, h = self.shapes[n].width, self.shapes[n].height
+        return [n + 1, *(round(v, 4) for v in (r.x0 / w, r.y0 / h, r.x1 / w, r.y1 / h))]
+
+    def places(self, entries: list[dict]) -> list[list[list[float]]]:
+        out = []
+        for e in entries:
+            person = redactor.Person(str(e["name"]), "", True, e.get("entity") is True) if "name" in e else None
+            out.append([self.spot(n, r) for n, rows in enumerate(self.rows)
+                        for r in redactor.places(rows, person, str(e.get("text", "")))])
+        return out
 
     def state(self) -> dict:
         out = {"phase": self.phase, "busy": self.busy, "message": self.message,
                "error": self.error, "locked": self.locked, "name": self.name, "doc": self.doc,
-               "native": NATIVE, "version": redactor.__version__, "saved": self.saved, "cancelled": self.cancelled}
+               "native": NATIVE, "version": redactor.__version__, "saved": self.saved, "cancelled": self.cancelled,
+               "progress": self.progress}
         if self.busy:
             return out
-        out["last"] = self.last
+        out["last"], out["applied"] = self.last, self.applied
         if self.draft:
             d = self.draft
             people = [vars(p) for p in redactor.draft_people(d)]
@@ -156,12 +219,23 @@ class Session:
                 "unread": [n for n, p in enumerate(self.pages, 1) if p.withheld],
                 "numbers": [f"SSN XXX-XX-{k[-4:]}" if v == "ssn" else f"Account ending {k[-2:]}"
                             for k, v in d.numbers.items()]}
+            out["draft"]["found"] = [{"kind": f.kind, "spots": [self.spot(n, r) for r in f.rects]} for n, f in d.found]
+            seen = {(f.kind, f.value or redactor.norm(f.text) or n) for n, f in d.found}
+            out["draft"]["counts"] = {k: sum(kind == k for kind, _ in seen) for k in redactor.KINDS
+                                      if any(kind == k for kind, _ in seen)}
+            out["draft"]["sizes"] = [[r.width, r.height] for r in self.shapes]
             out["kinds"] = {k: v for k, v in redactor.KINDS.items() if k not in {"name", "custom"}}
         if self.result:
             out["result"] = {
                 "items": [{"page": i.page, "kind": redactor.KINDS[i.kind], "label": i.label}
                           for i in self.result.items],
-                "questions": [{"page": p, "text": t} for p, t in self.result.questions],
+                # The page names the people itself, so it does not need the count of them.
+                "questions": [{"page": p, "text": t} for p, t in self.result.questions
+                              if t != redactor.unlisted_note(len(self.result.unlisted))],
+                "unlisted": [{"role": role, "name": name, "pages": on,
+                              "instead": next(iter(difflib.get_close_matches(name, self.result.unused, 1, 0.6)), "")}
+                             for role, name, on in self.result.unlisted],
+                "marks": [hashlib.sha256(i).hexdigest()[:16] for i in self.images],  # which pages changed
                 "unused": self.result.unused, "sizes": self.sizes, "saveName": self.save_name}
         return out
 
@@ -187,6 +261,7 @@ def parse_request(body: dict, pages: int):
 
 def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
     token, session = secrets.token_urlsafe(24), Session()
+    page = PAGE.read_text(encoding="utf-8")  # once, so an update while running cannot mix two versions
 
     class Handler(BaseHTTPRequestHandler):
         server_version, sys_version = "TaxPdfRedactor", ""
@@ -230,7 +305,7 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                 csp = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
                        "img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
                        "frame-ancestors 'none'")
-                html = PAGE.read_text(encoding="utf-8").replace("{{nonce}}", nonce)
+                html = page.replace("{{nonce}}", nonce)
                 self.reply(200, html.encode(), "text/html; charset=utf-8",
                            [("Content-Security-Policy", csp)])
             elif self.path.startswith("/api/hello/"):  # prove who we are without the secret being sent
@@ -242,9 +317,9 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                 self.reply(200, session.result.data, "application/pdf")
             elif self.path == "/api/report" and session.result:
                 self.reply(200, redactor.report_text(session.save_name, session.result).encode(), "text/plain")
-            elif self.path.startswith("/api/page/"):
+            elif self.path.startswith(("/api/page/", "/api/original/")):
                 n = self.path.rsplit("/", 1)[1]
-                images = session.images
+                images = session.images if self.path.startswith("/api/page/") else session.originals
                 if n.isdigit() and int(n) < len(images):
                     self.reply(200, images[int(n)], "image/jpeg")
                 else:
@@ -281,6 +356,13 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                 if not NATIVE and session.folder is None:
                     return self.reply(404)
                 ok = session.start(session.save, self.path.rsplit("/", 1)[1])
+            elif self.path == "/api/places":
+                if session.busy or not session.pages:
+                    return self.json({"error": "no document is ready"}, 409)
+                try:
+                    return self.json({"places": session.places(json.loads(body))})
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    return self.json({"error": "the list could not be read"}, 400)
             elif self.path == "/api/redact":
                 if session.busy or not session.pages:
                     return self.json({"error": "no document is ready"}, 409)
@@ -291,17 +373,20 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
                     return self.json({"error": str(e)}, 400)
                 except (ValueError, KeyError, TypeError, AttributeError):
                     return self.json({"error": "the list could not be read"}, 400)
+                before, session.last = session.last, sent
                 ok = session.start(session.redact, *args)
-                if ok:
-                    session.last = sent
+                if not ok:
+                    session.last = before
             elif self.path == "/api/quit":
                 self.json({})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             elif self.path == "/api/clear":
-                ok = not session.busy
-                if ok:
-                    session.reset()
+                session.stop(close=True)
+                ok = True
+            elif self.path == "/api/stop":
+                session.stop()
+                ok = True
             else:
                 return self.reply(404)
             self.json({} if ok else {"error": "still working on the last request"}, 200 if ok else 409)

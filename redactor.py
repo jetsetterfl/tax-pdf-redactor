@@ -250,6 +250,8 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
                          r"|(?<![\d,.$-])\d{3} \d{3}[ -]\d{4}(?![\d,.])"
                          r"|(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?!\d)")),
     ("ptin", re.compile(r"(?<![A-Za-z0-9])P ?\d{8}(?!\d)")),
+    # A bank PIN. Four digits are common, so only right after the word.
+    ("pin", re.compile(r"\bPIN\b[ :#-]{1,4}(?:(?:number|no\.?|code|is)[ :#-]{1,4})?\d{4}(?![\d,.-]*\d)", re.I)),
     ("address", STREET),
     ("address", STREET_LOWER),
     ("address", re.compile(r"\bP\.? ?O\.? ?Box #?\d+|\b(?:RR|HC|PSC|CMR|Unit) #?\d+,? Box #?\d+", re.I)),
@@ -264,7 +266,7 @@ EIN_CONTEXT = re.compile(r"employer identification|\bEIN\b", re.I)
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 DATE = re.compile(rf"\d{{4}}[-./ ]\d{{1,2}}[-./ ]\d{{1,2}}|\d{{1,2}}[-./ ]{{1,3}}\d{{1,2}}[-./ ]{{1,3}}(?:\d{{4}}|\d{{2}})\b|"
                   rf"\b\d{{8}}\b|{_MONTH} \d{{1,2}},? \d{{4}}|\d{{1,2}} {_MONTH},? \d{{4}}", re.I)
-DOB_LABEL = re.compile(r"date of birth|birth ?date|\bDOB\b|\bborn\b", re.I)
+DOB_LABEL = re.compile(r"date of birth|birth ?date|\bDOB\b|\bborn\b(?! before)", re.I)  # "born before January 2, 1962" is printed on Form 1040
 # "Account" alone also appears in ordinary phrases ("account fees 12,500"), so without one of
 # these words after it, only the very next word can be the number.
 NUMBER_WORD = re.compile(r"\W*(?:number|no\b|num\b|nbr|#|:|ending|ID\b)", re.I)
@@ -515,6 +517,9 @@ def name_hits(row: Row, people: list[Person]):
         yield group, label()
 
 
+CHECK_BOX_WORDS = {"single", "married", "rollover", "qcd", "pso"}
+
+
 def boxed_noise(row: Row) -> list[list[int]]:
     """Digits printed one per box, which OCR on a poor scan returns as "[4]4]1[7|"."""
     groups: list[list[int]] = []
@@ -529,7 +534,11 @@ def boxed_noise(row: Row) -> list[list[int]]:
     out = []
     for g in groups:
         text = "".join(row.words[i].text for i in g)
-        if len(re.findall(r"[|\[\]{}]", text)) >= 3 and re.search(r"\d", text):
+        digits = len(re.findall(r"\d", text))
+        # Check boxes on Form 1040 look alike: "[1 Single []". Only these exact words count, because
+        # boxed digits are also read as letters: "(o[2]1 [oo Jofo[2]1".
+        words = {t.lower() for i in g for t in re.findall(r"[A-Za-z]+", row.words[i].text)}
+        if len(re.findall(r"[|\[\]{}]", text)) >= 3 and digits and not (digits < 4 and words & CHECK_BOX_WORDS):
             out.append(g)
     return out
 
@@ -691,10 +700,11 @@ def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] |
             for r, idx in found.items():
                 add("custom", r, idx)
     for p in profile.people:
-        label = entity_label(p) if p.entity else " ".join(map(mask, p.name.split())) if p.letters else p.label
+        label = entity_label(p) if p.entity else p.label
         for found in wrapped(rows, [k for k, _ in entity_words(p.name)] if p.entity else split(p.name)):
             for r, idx in found.items():
-                add("name", r, idx, label=label)
+                own = " ".join(mask(rows[r].words[i].text) for i in idx if norm(rows[r].words[i].text))
+                add("name", r, idx, label=label if p.entity or not p.letters else own)
 
     # A listed "Acme Widgets Inc" is also printed as "Acme Widgets".
     firms = [Person(lit, GENERIC["custom"], False, True) for lit in profile.literals
@@ -743,7 +753,11 @@ def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] |
                 add(sort, r, idx, m[0])
         for idx, tok in row.tokens():
             if len(idx) >= 7:  # one digit per box
-                add(number_kind(r, idx, tok), r, idx, tok)
+                # Dependents' SSNs stand side by side on Form 1040, with no gap between them.
+                several = len(idx) > 9 and len(idx) % 9 == 0 and len(tok) == len(idx) and labelled(r, idx, SSN_CONTEXT, False)
+                for k in range(0, len(idx), 9 if several else len(idx)):
+                    part = slice(k, k + 9) if several else slice(None)
+                    add("ssn" if several else number_kind(r, idx, tok), r, idx[part], tok[part])
         for idx in boxed_noise(row):
             add("number", r, idx)
         # Businesses first: "Okonkwo Holdings" is one name, not a person's surname.
@@ -830,7 +844,7 @@ def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] |
                         if ok and val.fullmatch(tok) and not NOT_ADJACENT.fullmatch(tok):
                             # A short plain number may equal an amount elsewhere, so it is hidden
                             # here but only searched for on other pages if the label was explicit.
-                            vague = strict or kind in {"id", "address"} and tok.isdigit() and len(tok) < 8
+                            vague = tok.isdigit() and len(tok) < (6 if strict else 8 if kind in {"id", "address"} else 0)
                             add(kind, k, idx, tok, learn=not vague)
                             found[0] = True
         for m in ADDRESS_LABEL.finditer(row.text):
@@ -1197,6 +1211,31 @@ tax than the this to town trust united wages your zip relationship daughter son 
 phone identifying partner partners partnership shareholder beneficiary officer entity individual fiduciary
 percent percentage time devoted stock owned line schedule part item instructions corporation representative
 """.split())
+# Headings of statements and worksheets. Words that are also surnames, such as Price, Gross or Key, are
+# left out, and one of these words alone never rules out a name: "Royalty Jones".
+HEADING_WORDS = set("""
+accelerated account accounts accrual accrued accumulated active activities activity additional additions adjusted
+adjustment adjustments allocable allocated allocation allowable allowed alternative amortization amounts analysis
+annual applicable asset assets at-risk attach attached attachment balance balances basis before beginning books
+bulletin business businesses calculation campaign capital carried carryback carryforward carryforwards carryover
+carryovers category caution charitable column combine combined complete computation contributed contribution
+contributions costs credits cumulative debts decrease decreases deductible deduction deductions deferred deficit
+depletion depreciation description detail details disallowed disposed disposition dispositions distribution
+distributions distributive dividend dividends domestic during earned earnings election eligible ending enter
+estimated excess exclusion exempt expense expenses explanation filing financial fiscal guaranteed holding
+identification increase increases information intangible interest internal inventory investment investments
+itemized liabilities liability limitation limitations limited loans loss losses material maximum method minimum
+miscellaneous nonbusiness nondeductible nonpassive nonqualified nonrecourse not notes official only operating
+operations ordinary other owned ownership owe paid participation partial passive payable payment payments personal
+portfolio practitioner proceeds production profit profits property proprietorship qualified quarter rata ratable
+realized receivable recognized reconciliation recourse reduction reimbursed related remaining rental rentals
+reported required research reserved responsibilities retained returns revenue royalties royalty schedules section
+sections securities separately sequence service services short-term long-term statement statements status
+subchapter subtotal summary supplemental suspended tangible tax-exempt taxable taxes taxpayer total totals trade
+transaction transactions type types unadjusted unallowed undistributed unrealized unrecaptured unreimbursed
+unrelated unused vehicle was were withheld withholding worksheet worksheets year years yes
+class estate item items net real
+""".split())
 TITLES = {"trustee", "executor", "executrix", "administrator", "fiduciary", "president", "secretary", "treasurer",
           "owner", "manager", "member", "cpa", "esq", "ea", "ceo", "cfo", "director"}
 PARTICLES = {"de", "la", "del", "der", "den", "van", "von", "da", "dos", "di", "bin", "al", "el", "y"}
@@ -1208,11 +1247,27 @@ class Draft:
     streets: list[str] = field(default_factory=list)
     orgs: list[str] = field(default_factory=list)      # suggested only, stay visible
     numbers: dict[str, str] = field(default_factory=dict)  # digits -> kind
+    found: list[tuple[int, Finding]] = field(default_factory=list)  # page index and what its own shape or label gives away
 
 
-def person_name(words: list[Word]) -> str | None:
-    """The words as a person's name, or None if they do not look like one."""
-    toks = []
+def heading_word(token: str) -> bool:
+    if token.lower() in HEADING_WORDS:
+        return True
+    # Some programs print headings with the spaces lost: "TypeNot"
+    parts = re.findall(r"[A-Z][a-z]+", token)
+    return len(parts) > 1 and "".join(parts) == token and all(p.lower() in HEADING_WORDS for p in parts)
+
+
+def is_heading(tokens: list[str]) -> bool:
+    """Mostly words from headings, such as "Passive Activity Type"."""
+    real = [t for t in tokens if len(t) > 1]
+    return 2 * sum(map(heading_word, real)) > len(real)
+
+
+def person_name(words: list[Word], labelled: bool = False) -> str | None:
+    """The words as a person's name, or None if they do not look like one. `labelled` means they
+    stand in a box for a first or last name, where a heading is not expected."""
+    toks, cut = [], False
     for w in words:
         t = w.text.strip("|[](){}:;,.*_\u2014-")
         if toks and t.lower() in TITLES:
@@ -1220,9 +1275,21 @@ def person_name(words: list[Word]) -> str | None:
         if len(t) > 1 and any(c.isdigit() for c in t):
             break  # an SSN or amount: the name has ended
         if t.lower() in FORM_WORDS:
+            if toks and heading_word(toks[-1]) and sum(len(x) > 1 and not heading_word(x) for x in toks) > 1:
+                cut = True  # "Marisol Okonkwo Total Income": the next column after a complete name
+                break
             return None
         if t.lower() in PARTICLES or (t[:1].isupper() and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
             toks.append(t)
+    if not labelled:
+        # Several heading words after a name that is already complete are the next column.
+        end = len(toks)
+        while end and heading_word(toks[end - 1]):
+            end -= 1
+        if len(toks) - end > (0 if cut else 1) and sum(len(t) > 1 for t in toks[:end]) > 1:
+            toks = toks[:end]
+        if is_heading(toks):
+            return None
     return " ".join(toks) if any(len(t) > 1 for t in toks) and len(toks) <= 6 else None
 
 
@@ -1362,7 +1429,7 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                 for line, words in beneath(rows, r, left - 8, right, 120):
                     if line.y0 - bottom > 20:
                         break
-                    name = person_name(words)
+                    name = person_name(words, labelled=True)
                     if name:
                         people.append(("Dependent", name))
                         bottom = line.y1
@@ -1371,7 +1438,7 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
             else:
                 role = "Taxpayer" if who.startswith("your") else "Spouse" if who else "Person"
                 for _, words in beneath(rows, r, left - 14, right, 20):
-                    name = person_name(words)
+                    name = person_name(words, labelled=True)
                     if name:
                         people.append((role, name))
                     break
@@ -1417,6 +1484,8 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                     break
                 bottom, words = line.y1, one_cell(words)
                 text = " ".join(w.text for w in words).strip("|[] ")
+                if is_heading(re.findall(r"[^\W\d_]+", text)) and not looks_like_business(text):
+                    continue  # more headings: the names can still follow
                 if not is_form_text(words) and looks_like_business(text):
                     people.append(("Business", text))
                 elif not is_form_text(words) and (name := person_name(words)) and " " in name:
@@ -1465,7 +1534,7 @@ def dependents_in_columns(rows: list[Row], r: int, label_end: int) -> list[str]:
     names = []
     for f in firsts:
         near = [c for c in lasts if abs(c[0].x0 - f[0].x0) < 45]
-        name = person_name(f + min(near, key=lambda c: abs(c[0].x0 - f[0].x0), default=[]))
+        name = person_name(f + min(near, key=lambda c: abs(c[0].x0 - f[0].x0), default=[]), labelled=True)
         if name:
             names.append(name)
     return names
@@ -1489,22 +1558,30 @@ def key_of(role: str, name: str) -> tuple[str, str]:
     return entity_key(name) if role == "Business" else name_key(name)
 
 
+def same_place(a: pymupdf.Rect, b: pymupdf.Rect) -> bool:
+    """Neighbouring lines can touch, so touching is not enough."""
+    return (a & b).get_area() > 0.4 * min(a.get_area(), b.get_area())
+
+
 def make_draft(documents: list[list[PageState]]) -> Draft:
     """Work out who and what a set of documents is about."""
     d, nobody = Draft(), Profile([], [])
     people: list[tuple[str, str]] = []
-    for page in (p for pages in documents for p in pages):
+    for n, page in enumerate(p for pages in documents for p in pages):
         native, orgs = find_people(make_rows(page.native))
         scanned, orgs2 = find_people(make_rows(page.ocr))
         people += native
         # OCR re-reads the same words: skip its misspellings of names we have exactly.
-        for role, n in scanned:
-            a = key_of(role, n)
+        for role, name in scanned:
+            a = key_of(role, name)
             if not any(alike(a[0], b[0]) and alike(a[1], b[1]) for b in (key_of(*x) for x in native)):
-                people.append((role, n))
+                people.append((role, name))
         d.orgs += orgs + [o for o in orgs2 if not any(alike(norm(o), norm(x)) for x in orgs)]
 
         found, found_ocr = detect(page.native, nobody), detect(page.ocr, nobody)
+        for f in (*found, *found_ocr):  # OCR finds the same things again
+            if not any(m == n and g.kind == f.kind and any(same_place(a, b) for a in f.rects for b in g.rects) for m, g in d.found):
+                d.found.append((n, f))
 
         def streets(fs):
             return [f.text.strip(" ,.;|") for f in fs
@@ -1616,20 +1693,34 @@ def read_file(path: Path) -> tuple[Document, list[PageState]]:
         return read_document(data, getpass.getpass(f"Password for {path.name}: "))
 
 
-def read_document(data: bytes, password: str = "", log=print) -> tuple[Document, list[PageState]]:
+def count_of(pages: int) -> str:
+    return f"{pages} page{'' if pages == 1 else 's'}"
+
+
+def counted(items, step, done: int, total: int):
+    """Report each finished page. `step` may raise, which stops the work."""
+    for item in items:
+        done += 1
+        step(done, total)
+        yield item
+
+
+def read_document(data: bytes, password: str = "", log=print, step=lambda done, total: None) -> tuple[Document, list[PageState]]:
     src = Document(data, password)
     count = len(src.doc)
-    log(f"  reading {count} page(s)...")
+    log(f"  reading {count_of(count)}...")
     with ThreadPoolExecutor(max_workers=workers()) as pool:
-        first = list(in_turn(pool, lambda v: ocr(*v), (src.png(n) for n in range(count))))
+        first = list(counted(in_turn(pool, lambda v: ocr(*v), (src.png(n) for n in range(count))), step, 0, 2 * count))
         pages = [src.read_page(n, words) for n, words in enumerate(first)]
-        for p, boxed in zip(pages, in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n) for n in range(count)))):
+        boxes = in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n) for n in range(count)))
+        for p, boxed in zip(pages, counted(boxes, step, count, 2 * count)):
             p.ocr = add_boxed(p.ocr, boxed)
             p.others.append(Reading(boxed, pymupdf.Matrix(1, 1)))
         busy = [n for n, p in enumerate(pages) if p.pictures]
         if busy:
-            log(f"  looking closer at {len(busy)} page(s) with pictures...")
-        for n, readings in zip(busy, in_turn(pool, read_views, (src.other_views(n) for n in busy))):
+            log(f"  looking closer at {count_of(len(busy))} with pictures...")
+        closer = in_turn(pool, read_views, (src.other_views(n) for n in busy))
+        for n, readings in zip(busy, counted(closer, step, 0, len(busy))):
             pages[n].others += readings
     return src, pages
 
@@ -1652,6 +1743,8 @@ class Result:
     items: list[Item]
     questions: list[tuple[int | None, str]]  # (page, what a person should check)
     unused: list[str]  # list entries that matched nothing. Private: these are real names.
+    # Names in the return that the list does not cover: role, name, pages where they still show. Private too.
+    unlisted: list[tuple[str, str, list[int]]] = field(default_factory=list)
 
 
 def build(src: Document, pages: list[PageState]) -> tuple[pymupdf.Document, list[Item]]:
@@ -1673,7 +1766,8 @@ def build(src: Document, pages: list[PageState]) -> tuple[pymupdf.Document, list
 
 
 def redact_document(src: Document, pages: list[PageState], profile: Profile, keep: set[str], ssn: str,
-                   boxes: dict[int, list[pymupdf.Rect]] | None = None, log=print) -> Result:
+                   boxes: dict[int, list[pymupdf.Rect]] | None = None, log=print,
+                   step=lambda done, total: None) -> Result:
     """Redact a document. `boxes` are extra areas a person marked, by page index."""
     count = len(pages)
     for p in profile.people:
@@ -1718,12 +1812,12 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
         # Read the painted pages again until nothing sensitive is legible.
         todo = [n for n in range(count) if not pages[n].withheld]
         for _ in range(MAX_ROUNDS):
-            log(f"  checking {len(todo)} redacted page(s)...")
+            log(f"  checking {count_of(len(todo))}...")
             again = in_turn(pool, lambda v: ocr(*v), (src.png(n, pages[n].rects) for n in todo))
             closer = in_turn(pool, read_views, (src.other_views(n, pages[n].rects) if pages[n].pictures else [] for n in todo))
             boxes_read = in_turn(pool, lambda v: ocr(*v), (src.png_without_lines(n, pages[n].rects) for n in todo))
             dirty = []
-            for n, words, boxed, views in zip(todo, again, boxes_read, closer):
+            for n, words, boxed, views in counted(zip(todo, again, boxes_read, closer), step, 0, len(todo)):
                 words = add_boxed(words, boxed)
                 pages[n].visible = words
                 new = look(words, adjacent=False) + look(pages[n].kept(), adjacent=False) + look(boxed, adjacent=False)
@@ -1751,7 +1845,8 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
         raise RedactionError("the final check kept finding sensitive text")
     out.set_metadata({})
     return Result(out.tobytes(garbage=4, deflate=True), items,
-                  open_questions(pages, profile, keep), unused_entries(pages, profile))
+                  open_questions(pages, profile, keep), unused_entries(pages, profile),
+                  unlisted_names(pages, profile))
 
 
 VALUE_LABEL = re.compile(r"routing number|account number|social security number|"
@@ -1772,6 +1867,49 @@ def unused_entries(pages: list[PageState], profile: Profile) -> list[str]:
     return unused
 
 
+def places(rows: list[Row], person: Person | None = None, text: str = "") -> list[pymupdf.Rect]:
+    """Where one entry of the list is printed, to show a person before anything is blacked out."""
+    name = person.name if person else text
+    keys = [norm(t).translate(FOLD) for t in re.split(r"[\s\-\u2010-\u2015]+", name)]
+    # Rows without at least half of one of its words cannot match, not even with a misread letter.
+    parts = {h for k in keys if len(k) > 1 for h in ((k[:len(k) // 2], k[len(k) // 2:]) if len(k) > 5 else (k,))}
+    whole = norm(name).translate(FOLD)
+    out: list[pymupdf.Rect] = []
+    for row in rows:
+        if not whole or not any(p in row.norm for p in parts or {whole}):
+            continue
+        if person:
+            hits = [idx for idx, _ in (*name_hits(row, [person]), *entity_hits(row, [person]))]
+        else:
+            loose = sum(c.isdigit() for c in text) >= 5
+            hits = [sorted(set(row.norm_owner[m.start():m.end()])) for m in re.finditer(re.escape(whole), row.norm)
+                    if loose or m.start() in row.norm_starts and m.end() in row.norm_ends]
+        for idx in hits:
+            box = pymupdf.Rect(min(row.words[i].x0 for i in idx), min(row.words[i].y0 for i in idx),
+                               max(row.words[i].x1 for i in idx), max(row.words[i].y1 for i in idx))
+            if not any(same_place(box, r) for r in out):
+                out.append(box)
+    return out
+
+
+def unlisted_names(pages: list[PageState], profile: Profile, draft: Draft | None = None) -> list[tuple[str, str, list[int]]]:
+    """Names in this return that the list does not cover, for instance after a typo or with an older list."""
+    parts = {norm(t) for x in [*(p.name for p in profile.people), *profile.literals] for t in x.split()}
+    out = []
+    for person in draft_people(draft or make_draft([pages])):
+        missing = {norm(t) for t in person.name.split()} - parts - LEGAL_FORMS
+        missing = {t for t in missing if len(t) > 1}
+        if missing:
+            out.append((person.label, person.name, [n for n, p in enumerate(pages, 1) if not p.withheld
+                        and any(norm(w.text) in missing for w in [*p.visible, *p.kept()])]))
+    return out
+
+
+def unlisted_note(count: int) -> str:
+    return (f"{count} name{'s' if count > 1 else ''} found in this return {'are' if count > 1 else 'is'} "
+            "not on your list, and may still be visible. Is someone missing from the list?")
+
+
 def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> list[tuple[int | None, str]]:
     """What the script could not do or is unsure about, in plain words and without private data."""
     out: list[tuple[int | None, str]] = []
@@ -1781,6 +1919,9 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
     if ssns > people:
         out.append((None, f"{ssns} different SSNs were found, but your list has {people} people. "
                           "Is someone missing from the list?"))
+    unlisted = len(unlisted_names(pages, profile, draft))
+    if unlisted:
+        out.append((None, unlisted_note(unlisted)))
     listed = {norm(x) for x in profile.literals} | {norm(p.name) for p in profile.people if p.entity}
     shown = [o for o in draft.orgs if norm(o) not in listed]
     if shown:
@@ -1808,7 +1949,9 @@ def open_questions(pages: list[PageState], profile: Profile, keep: set[str]) -> 
             for m in VALUE_LABEL.finditer(row.text):
                 own = row.span(*m.span())
                 near = pymupdf.Rect(row.words[own[0]].x0 - 40, row.y0 - 3, row.words[own[-1]].x1 + 220, row.y1 + 24)
-                if not any(near.intersects(r) for r in p.rects):
+                wanted = {"identity protection pin": {"pin"}, "date of birth": {"dob"}}.get(
+                    m[0].lower(), {"ssn", "account"}) | {"number", "custom"}
+                if not any(near.intersects(r) for f in p.findings if f.kind in wanted for r in f.rects):
                     empty.append(m[0].lower())
         for name in dict.fromkeys(empty):
             shown_as = name.replace("identity protection pin", "Identity Protection PIN")

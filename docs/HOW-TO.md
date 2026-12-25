@@ -110,28 +110,46 @@ a Mac asks whether Terminal may access the folder, press Allow. You can also dro
 file on the page. Allow up to 5 seconds per page, or 12 for a
 scan, and longer on a slow or busy computer. If the PDF is locked, you'll be asked for its password.
 
-**3. Check the list.** Tax PDF Redactor shows everyone and everything it found.
+**3. Check the list.** The list is on the left and your return is on the right. Everything
+marked yellow will be hidden. Page through the return and look for anything private that isn't
+yellow. The full check afterwards looks harder, so it may hide more than you see here.
 
-- *People:* is everyone there and spelled as printed? Fix, add or remove as needed. The
-  black field is what will be shown instead of the name. Untick **First letters** to show a
-  label of your own, such as `Child A`. That is more private, and worth doing for children.
+- *People:* is everyone there and spelled as printed? Click a name to see where it appears.
+  Under it you see who the person is, such as the taxpayer, a dependent or the preparer. If it says
+  **Not found on the return**, check the spelling. The black label is what will be shown
+  instead. Press **Change** and untick **Show the first letters** to use a label of your own,
+  such as `Child A`. That is more private, and worth doing for children.
 - *Businesses and trusts:* the business a return or K-1 is about. It's hidden wherever the
-  name appears. Remove it from the list if you want it visible.
-- *Other text to hide:* add anything else, such as a username or an account nickname.
+  name appears.
+- **Don't hide** takes an entry off the list, so it may stay visible. **Undo** brings it back.
+- *Something missing?* Add a person, a business or any other text, such as a username or an
+  account nickname.
 - *Employers, payers and firms:* tick **Hide** for any you don't want seen.
-- *Hidden automatically:* leave these ticked unless you need one visible.
-- Choose **Hide every SSN digit** if you don't need the last 4 to tell people apart.
+- *Hidden automatically:* SSNs, account numbers, phones and similar need nothing from you.
+  Press **Change this** to leave a kind visible, or to choose **Hide every SSN digit** if you
+  don't need the last 4 to tell people apart.
 
 Then press **Redact this PDF**.
 
-**4. Review the result.** Your redacted pages are on the left. On the right:
+**4. Look through every page.** You see one redacted page at a time. Read it, and press
+**This page looks right** to tick it off and go to the next. The numbers on the left show
+which pages are checked, and a yellow number means there's something to look at closely.
+Press **Larger** if the print is small.
 
-- **Needs your eyes** lists what Tax PDF Redactor couldn't do or isn't sure about.
-- **The report** lists everything hidden, with its page. Click a page number to go to it,
-  or a column heading to sort.
+- **This name is still showing**, in red, means a name on the return isn't on your list,
+  often because of a spelling mistake. Press **Hide this name** to fix the list.
+- **Look closely here** says what Tax PDF Redactor couldn't do or isn't sure about on this page.
+- **Still see something?** Drag a box over it, or type it to hide it on every page.
 
-If something is still showing, drag a box over it on the page and press **Redact again**.
-To hide a word everywhere, press **Edit the list**, add it, and redact again.
+Mark everything you find first, then press **Apply changes** once. That checks the return
+again and brings you back to the same page. Pages that changed need another look. To remove
+a box, press its ×, then apply again.
+
+Open **All hidden items** for the full report. Click a page number to go there, or a column
+heading to sort.
+
+If you save before checking every page, you'll be told which ones are left. **Stop** ends
+long work and keeps your last result.
 
 **5. Save.** Press **Save redacted PDF**. It goes in the same folder as the original, with
 `Redacted_` in front of its name: `2025 return.pdf` becomes `Redacted_2025 return.pdf`.
@@ -184,6 +202,7 @@ digits of SSNs, and labels you typed. Keep it private too.
 - **Signatures** with no printed "signature" label nearby
 - **Names that are also everyday words,** such as Will, Grant or An, when printed in small
   letters away from the rest of the name
+- **A 4-digit PIN** printed again without the word "PIN" beside it
 - **Unusual street names** with no "St" or "Ave", away from an address box
 
 For any of these, add the text to the list or drag a box over it.
@@ -206,7 +225,7 @@ extra carefully the first time you use it on each kind.
 | "An older version of Tax PDF Redactor is still running" | Run the stop script, then start again |
 | The file window doesn't appear | It may be behind your browser. Move the browser window aside |
 | "Not a readable PDF" | Open the file in any PDF viewer, print or export it as a new PDF, and use that copy |
-| "The replacement label … contains something on your list" | Change that person's black label to something neutral, such as `Child A`, or tick **First letters** |
+| "The replacement label … contains something on your list" | Change that person's black label to something neutral, such as `Child A`, or tick **Show the first letters** |
 | "Pages … still show sensitive text" | No file was made. Save a copy of the PDF without that page and redact the copy |
 | Too much is hidden | Edit the list, or untick a kind under *Hidden automatically* |
 

@@ -799,3 +799,87 @@ def test_every_way_an_edge_and_a_1_can_be_confused():
                            for f in redactor.detect(words, redactor.Profile([ME], []))):
                     missed.append(printed)
     assert not missed, (len(missed), missed[:40])
+
+
+def test_four_digit_pin():
+    for line in ("Card PIN 4821 today", "PIN code: 4821", "PIN:4821", "PIN #4821", "PIN | 4821", "pin is 4821"):
+        assert "4821" in hidden(line, people=[]), line
+    assert "2026" in hidden("Card PIN 2026", people=[])  # better one year too many than a PIN
+    assert hidden("PIN 5,250 and 1234.50", people=[]) == ""
+
+
+def test_number_labelled_only_account_is_found_on_other_pages(tmp_path):
+    doc = pymupdf.open()
+    for line in ("Account 5550199", "Moved from 5550199, leaving 12500", "Account 12500"):
+        p = doc.new_page()
+        filler(p)
+        p.insert_text((40, 200), line, fontsize=12)
+    out = pymupdf.open(stream=result(doc, tmp_path).data)
+    text = [p.get_text() for p in out]
+    assert "5550199" not in "".join(text) and "12500" in text[1]
+
+
+def test_reminder_is_not_silenced_by_something_else_hidden_nearby(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p)
+    p.insert_text((40, 200), "Account number", fontsize=10)
+    p.insert_text((140, 200), "Marisol Okonkwo", fontsize=10)
+    p.insert_text((40, 300), "Routing number 021000021", fontsize=10)
+    questions = [q for _, q in result(doc, tmp_path).questions]
+    assert any('"Account number" is printed here' in q for q in questions)
+    assert not any('"Routing number" is printed here' in q for q in questions)
+
+
+def test_name_missing_from_an_older_list_is_mentioned(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    filler(p, 400)
+    p.insert_text((40, 100), "Taxpayer's name", fontsize=9)
+    p.insert_text((40, 114), "Zelda Okonkwo", fontsize=11)
+    older = [redactor.Person("Marisol Okonkwo", "Taxpayer", True)]
+    questions = [q for _, q in result(doc, tmp_path, older).questions]
+    assert any("1 name found in this return is not on your list" in q for q in questions)
+    assert not any("Zelda" in q for q in questions)
+    both = [*older, redactor.Person("Zelda Okonkwo", "Person", True)]
+    assert not any("not on your list" in q for _, q in result(doc, tmp_path, both).questions)
+
+
+def test_official_1040_details():
+    """Seen on the real Form 1040 while making the demo."""
+    words = lay("[1 Single [] Married", "4 [2 PSO 3[]", "2C]pso 3 3[]")
+    for w in words:
+        w.conf, w.ocr = 90, True
+    assert redactor.detect(words, redactor.Profile([ME], [])) == []
+    for line in ("[4]4]1[7|", "(o[2]1 [oo Jofo[2]1", "Lo ]2[1Jolalole [2+]", "[4]4]1]7 Single []"):
+        boxes = lay(line)
+        for w in boxes:
+            w.conf, w.ocr = 40, True
+        assert redactor.detect(boxes, redactor.Profile([ME], [])), line
+    assert hidden("You: Were born before January 2, 1962", people=[]) == ""
+    assert "03/14/1971" in hidden("She was born 03/14/1971", people=[])
+    side_by_side = "(3) SSN | " + " ".join("987654322" + "987654323")
+    found = [(f.kind, f.secret, f.label) for f in redactor.detect(lay(side_by_side), redactor.Profile([ME], []))]
+    assert found == [("ssn", "987654322", "XXX-XX-4322"), ("ssn", "987654323", "XXX-XX-4323")]
+    names = redactor.detect(lay("Bram", "Okonkwo"), redactor.Profile([redactor.Person("Bram Okonkwo", "Child", True)], []))
+    assert [(f.text, f.label) for f in names] == [("Bram", "Br***"), ("Okonkwo", "Ok***")]
+
+
+def test_table_with_headings_and_people():
+    page = lay("Name of partner | Passive Activity Type | Section A Increases", "Passive Activity TypeNot | 1,250",
+               "Marisol Okonkwo | Rental | 3,400", "Section A Increases | 900", "Dev Price | Other | 1,100")
+    people = [n for _, n in redactor.find_people(redactor.make_rows(page))[0]]
+    assert people == ["Marisol Okonkwo", "Dev Price"], people
+
+
+def test_many_headings_do_not_end_the_search_for_names():
+    page = lay("Name of partner | Type", "Passive Activity Type | 1", "Section A Increases | 2", "Suspended Losses Allowed | 3",
+               "Beginning Basis | 4", "Rental Real Estate | 5", "Royalty Jones | 6", "Dev Price | 7")
+    people = [n for _, n in redactor.find_people(redactor.make_rows(page))[0]]
+    assert people == ["Royalty Jones", "Dev Price"], people
+    page = lay("Name of partner | Type", "Real Estate Investments LLC | 1", "Rental Income Total | 2",
+               "Capital Investment Partners | 3", "Property Holding Trust | 4", "Dev Price | 5")
+    found = redactor.find_people(redactor.make_rows(page))[0]
+    # The column can be narrower than the name, so "LLC" is not always seen.
+    assert found == [("Business", "Real Estate Investments"), ("Business", "Capital Investment Partners"),
+                     ("Business", "Property Holding Trust"), ("Person", "Dev Price")], found

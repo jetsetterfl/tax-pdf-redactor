@@ -36,12 +36,12 @@ def test_start_reopen_and_stop(scripts, tmp_path):
     assert code == 0 and "is running" in said, said
     address = re.search(r"http://127\.0\.0\.1:\d+/#\S+", said)[0]
     code, said = scripts("start")
-    assert code == 0 and "already running" in said and address in said
+    assert code == 0 and "already running" in said and address in said, said
     code, said = scripts("stop")
-    assert code == 0 and "stopped" in said
+    assert code == 0 and "stopped" in said, said
     assert not (tmp_path / "run" / "server").exists()
     code, said = scripts("stop")
-    assert code == 0 and "not running" in said
+    assert code == 0 and "not running" in said, said
 
 
 def test_stale_record_never_touches_another_program(scripts, tmp_path):
@@ -93,3 +93,19 @@ def test_list_with_accents_reads_back(tmp_path):
     redactor.write_private(tmp_path / "l.toml", redactor.draft_text(d, "").encode())
     people = redactor.load_profile(tmp_path / "l.toml").people
     assert [(p.name, p.entity) for p in people] == [("Zoë Núñez", False), ("Café Société LLC", True)]
+
+
+def test_stopping_waits_for_windows_to_let_go_of_the_log(tmp_path, monkeypatch):
+    import launch
+    log, tries = tmp_path / "log", []
+    log.write_text("x")
+    real = Path.unlink
+
+    def held(self, missing_ok=False):
+        tries.append(1)
+        if len(tries) < 3:
+            raise PermissionError(13, "in use")
+        real(self, missing_ok)
+    monkeypatch.setattr(Path, "unlink", held)
+    launch.remove(log)
+    assert not log.exists()

@@ -14,6 +14,7 @@
 [hidden]{display:none!important}
 body{margin:0;background:var(--desk)}
 button,input,select{font:inherit;color:inherit}
+h1:focus{outline:none}
 :focus-visible{outline:3px solid var(--pen);outline-offset:2px}
 h1,h2,h3{line-height:1.2;margin:0;text-wrap:balance}
 h1{font-size:1.9rem;font-weight:600;letter-spacing:-.01em}
@@ -40,57 +41,114 @@ input[type=text],input[type=password]{width:100%;border:1px solid #7f8d9b;border
 #lock{max-width:24rem;margin-top:1.4rem}
 #lock .go{margin-top:.8rem}
 
-#work{display:flex;gap:1rem;align-items:center;margin-top:1.4rem}
-.sweep{width:9rem;height:1.3rem;background:linear-gradient(var(--bar),var(--bar)) no-repeat #dfe5ea;animation:sweep 1.8s ease-in-out infinite}
+#status{position:fixed;z-index:5;left:50%;bottom:1.2rem;transform:translateX(-50%);width:min(44rem,calc(100vw - 2rem));background:var(--sheet);border:2px solid var(--ink);padding:.8rem 1.1rem}
+#status:not(:has(>:not([hidden]))){display:none}
+#work{display:flex;flex-wrap:wrap;gap:.3rem 1rem;align-items:center}
+#working{flex:1 1 12rem;font-variant-numeric:tabular-nums}
+#error{display:flex;gap:1rem;align-items:start;margin:0;max-width:none}
+#errorText{flex:1}
+.sweep{width:9rem;height:1.3rem;background:linear-gradient(var(--bar),var(--bar)) no-repeat #dfe5ea;background-size:0 100%;transition:background-size .25s}
+.sweep.unknown{animation:sweep 1.8s ease-in-out infinite}
 @keyframes sweep{0%{background-size:0 100%}70%,100%{background-size:100% 100%}}
-@media (prefers-reduced-motion:reduce){.sweep{animation:none;background-size:60% 100%}}
+@media (prefers-reduced-motion:reduce){.sweep{transition:none}.sweep.unknown{animation:none;background-size:60% 100%}}
 
-section.part{margin-top:2.4rem}
-.rows{list-style:none;margin:.8rem 0 0;padding:0}
-.rows li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,13rem) 9.5rem 4.6rem;gap:.8rem;align-items:center;padding:.4rem 0}
-.rows.plain li{grid-template-columns:minmax(0,1fr) auto}
-.rows.orgs li{grid-template-columns:minmax(0,1fr) auto}
-.colhead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,13rem) 9.5rem 4.6rem;gap:.8rem;color:var(--soft);font-size:.92rem;margin-top:.8rem}
-input.bar:read-only{cursor:default}
-input.bar{background:var(--bar);color:#fff;border-color:var(--bar);border-radius:0;font-weight:500}
-.unused input:first-child{background:var(--mark)}
-.unused::after{content:"Not found in the document. Check the spelling.";grid-column:1/-1;font-size:.9rem}
+#list{display:grid;grid-template-columns:minmax(25rem,34rem) minmax(0,1fr);gap:1rem;height:calc(100vh - 4.6rem);min-height:30rem;margin-bottom:-4rem;padding-bottom:1rem}
+#entries{background:var(--sheet);display:flex;flex-direction:column;min-height:0}
+#entries .all{overflow:auto;flex:1;padding:1.3rem 1.3rem 1rem}
+#entries h1{font-size:1.5rem}
+#entries h2{font-size:1.05rem}
+#entries .foot{border-top:1px solid var(--line);padding:.8rem 1.3rem;display:flex;flex-wrap:wrap;gap:.5rem 1.2rem;align-items:center}
+#undone{flex:1 1 100%;margin:0;max-width:none;overflow-wrap:anywhere}
+section.part{margin-top:1.5rem}
+.rows{list-style:none;margin:.5rem 0 0;padding:0}
+.rows li{border:1px solid var(--line);border-radius:3px;padding:.5rem .6rem .35rem;margin-bottom:.45rem}
+.rows li.active{border-color:var(--pen);outline:2px solid var(--pen);outline-offset:-1px}
+.rows .line{display:flex;flex-wrap:wrap;gap:.1rem .8rem;align-items:center}
+.rows .line>input{flex:1 1 12rem;width:auto;min-width:0}
+.rows .who{font-size:.92rem;color:var(--soft);flex:1;min-width:0;overflow-wrap:anywhere}
+.rows .who .quiet{padding:.2rem .1rem;text-align:left}
+.rows .who.lost{color:var(--ink)}
+.rows .who.lost span{background:var(--mark);padding:0 .3rem}
+.rows .more{display:none;gap:.3rem .8rem;align-items:center;padding:.35rem 0 .3rem}
+.rows .more.open{display:flex;flex-wrap:wrap}
+.rows .more input[type=text]{flex:1 1 9rem;width:auto}
+.rows .org{flex:1 1 12rem;overflow-wrap:anywhere}
+.adders{display:flex;flex-wrap:wrap;gap:.2rem 1rem;align-items:baseline;margin:.7rem 0 0}
+#auto{margin:.5rem 0}
+#settings{margin-top:.6rem}
+#original{display:flex;flex-direction:column;min-width:0;min-height:0}
+.spot{position:absolute;background:rgba(255,225,77,.5);mix-blend-mode:multiply;pointer-events:none}
+.spot.on{background:rgba(255,225,77,.95);outline:3px solid var(--pen);outline-offset:2px}
 .look{background:var(--mark);padding:.7rem 1rem;margin:1.2rem 0;max-width:none}
-.checks{columns:17rem;margin-top:.6rem}
+.checks{columns:12rem;margin-top:.6rem}
 .checks label{display:block;padding:.2rem 0 .2rem 1.55rem;text-indent:-1.55rem;break-inside:avoid}
 input[type=checkbox],input[type=radio]{accent-color:var(--pen);width:1.05rem;height:1.05rem;vertical-align:-.15rem;margin-right:.45rem}
 .actions{display:flex;flex-wrap:wrap;gap:.6rem 1.4rem;align-items:center;margin-top:2.2rem}
 
-#result{display:grid;grid-template-columns:minmax(0,1fr) minmax(20rem,27rem);gap:2rem;align-items:start}
-#side{background:var(--sheet);padding:1.5rem;position:sticky;top:1rem;max-height:calc(100vh - 2rem);overflow:auto}
+#result{display:grid;grid-template-columns:4.6rem minmax(0,1fr) minmax(19rem,25rem);gap:1rem;height:calc(100vh - 4.6rem);min-height:30rem;margin-bottom:-4rem;padding-bottom:1rem}
+#strip{list-style:none;margin:0;padding:3px;overflow:auto;display:flex;flex-direction:column;gap:.35rem}
+#strip button{position:relative;width:100%;min-height:2.5rem;border:1px solid #7f8d9b;background:var(--sheet);border-radius:3px;cursor:pointer;font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:center;gap:.3rem;flex:none}
+#strip button:hover{border-color:var(--pen)}
+#strip [aria-current]{outline:3px solid var(--pen);outline-offset:-1px;font-weight:600}
+#strip .look-here .n{background:var(--mark);padding:0 .35rem}
+#strip svg{width:.95rem;height:.95rem;color:var(--pen);flex:none}
+#strip .changed::after{content:"";position:absolute;right:.2rem;top:.2rem;width:.6rem;height:.6rem;background:var(--mark);border:2px solid var(--ink)}
+#sheet{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .9rem;padding-bottom:.4rem}
+.where{font-weight:600;font-variant-numeric:tabular-nums;min-width:9rem}
+.tools .zoom{margin-left:auto;display:flex;gap:.9rem;align-items:center}
+.tools button:disabled{color:var(--soft);text-decoration:none;cursor:default}
+.scroller{overflow:auto;flex:1;background:#c9d2da;overscroll-behavior:contain}
+#side{background:var(--sheet);padding:1.3rem;overflow:auto;min-height:0}
+#side h1{font-size:1.5rem}
+#side h2{font-size:1.05rem}
+#side section{margin-top:1.5rem}
 #side .actions{margin-top:1rem}
-#side section{margin-top:1.8rem}
+#side .go{flex:1 1 100%}
+.second{background:none;border:2px solid var(--pen);color:var(--pen);border-radius:4px;padding:.55rem 1.1rem;font-weight:600;cursor:pointer}
+.second:hover{background:#edf2fb}
+.second:disabled{border-color:#7b8794;color:var(--soft);cursor:default}
 #saved{overflow-wrap:anywhere}
-#ask{list-style:none;padding:0;margin:.6rem 0 0}
-#ask li{border-left:.6rem solid var(--mark);padding:.1rem 0 .1rem .8rem;margin-bottom:.8rem}
+#after{margin-top:1.2rem}
+#after ul{padding-left:1.2rem;margin:.5rem 0}
+#after li{margin-bottom:.4rem}
+#saved:empty{display:none}
+#serious>div{border:2px solid var(--bad);padding:.8rem 1rem;margin-top:1rem}
+#serious h2{color:var(--bad)}
+#serious .actions{margin-top:.5rem}
+#waiting{background:var(--mark);padding:.8rem 1rem;margin-top:1rem}
+#waiting button{margin-top:.6rem;width:100%}
+.notes{list-style:none;padding:0;margin:.5rem 0 0}
+.notes li{margin-bottom:.7rem}
+.notes .quiet{padding:0 .3rem;background:var(--mark);color:var(--ink);font-weight:600}
+.gone{display:flex;flex-wrap:wrap;gap:.4rem;list-style:none;margin:.6rem 0 0;padding:0}
+.gone li{font-size:.92rem}
+.tag{background:var(--bar);color:#fff;padding:0 .4rem}
+#more{display:flex;gap:.6rem;margin-top:.5rem}
+#more .second{padding:.3rem .9rem}
+summary{cursor:pointer;color:var(--pen);font-weight:600}
 table{border-collapse:collapse;width:100%;margin-top:.5rem;font-size:.95rem}
 th{text-align:left;padding:0;border-bottom:2px solid var(--ink)}
 th button{background:none;border:0;padding:.35rem .3rem .35rem 0;font-weight:600;cursor:pointer}
 th[aria-sort=ascending] button::after{content:" \25B2";font-size:.7em}
 th[aria-sort=descending] button::after{content:" \25BC";font-size:.7em}
 td{padding:.35rem .5rem .35rem 0;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
-td .tag{background:var(--bar);color:#fff;padding:0 .4rem}
-td .quiet,#ask .quiet{padding:0}
-.page{margin:0 0 2rem;scroll-margin-top:1rem}
-.page figcaption{margin-bottom:.4rem;font-weight:600}
-.canvas{position:relative;background:#fff;touch-action:pan-y;cursor:crosshair;user-select:none}
+td .quiet{padding:0 .5rem 0 0;min-width:24px;min-height:24px;text-align:left}
+.canvas{position:relative;width:100%;background:#fff;user-select:none}
 .canvas img{display:block;width:100%;height:auto;pointer-events:none}
+#scroller .canvas{touch-action:pan-y;cursor:crosshair}
 .box{position:absolute;background:rgba(255,225,77,.55);border:2px solid var(--ink)}
+.box.done{background:none;border:2px solid var(--mark)}
 .box button{position:absolute;top:50%;left:100%;transform:translateY(-50%);padding:0;background:var(--ink);color:#fff;border:0;min-width:24px;height:24px;line-height:1;cursor:pointer}
+@media (max-width:1150px){#list{grid-template-columns:24rem minmax(0,1fr)}#result{grid-template-columns:4rem minmax(0,1fr) 18.5rem}}
 @media (max-width:900px){
-  #result{grid-template-columns:minmax(0,1fr)}
-  #side{position:static;max-height:none;order:-1}
-}
-@media (max-width:600px){
-  .rows li{grid-template-columns:minmax(0,1fr) auto}
-  .rows.people li>input{grid-column:1/-1}
-  .rows.people li{margin-bottom:.7rem}
-  .colhead{display:none}
+  #result{grid-template-columns:minmax(0,1fr);height:auto;min-height:0;margin:0}
+  #strip{flex-direction:row}
+  #strip button{width:3.4rem}
+  #side{order:-1;overflow:visible}
+  .scroller{max-height:85vh}
+  #list{grid-template-columns:minmax(0,1fr);height:auto;min-height:0;margin:0}
+  #entries .foot{position:sticky;bottom:0;background:var(--sheet)}
 }
 </style>
 </head>
@@ -102,7 +160,7 @@ td .quiet,#ask .quiet{padding:0}
 </header>
 <main>
   <div class="sheet" id="choose">
-    <h1>Choose a tax return to redact</h1>
+    <h1 tabindex="-1">Choose a tax return to redact</h1>
     <p>Tax PDF Redactor finds the names, numbers and addresses in it. You check the list before anything is blacked out. Your original file is never changed.</p>
     <div id="drop">
       <input type="file" id="file" accept="application/pdf,.pdf" hidden>
@@ -116,62 +174,96 @@ td .quiet,#ask .quiet{padding:0}
     </form>
   </div>
 
-  <div class="sheet" id="list" hidden>
-    <h1>Check what will be hidden</h1>
-    <p id="found"></p>
-    <p class="look" id="warn" hidden></p>
-    <section class="part">
-      <h2>People</h2>
-      <p class="soft">Is everyone here, spelled as printed? First and last names are also hidden on their own. Untick "First letters" to show a label instead, such as Child A.</p>
-      <div class="colhead"><span>Name on the return</span><span>Shown instead</span><span></span><span></span></div>
-      <ul class="rows people" id="people"></ul>
-      <button class="quiet" id="addPerson">Add a person</button>
-    </section>
-    <section class="part">
-      <h2>Businesses and trusts</h2>
-      <p class="soft">The business a return or K-1 is about. Hidden wherever the name is printed. Remove one to leave it visible.</p>
-      <ul class="rows people" id="businesses"></ul>
-      <button class="quiet" id="addBusiness">Add a business</button>
-    </section>
-    <section class="part">
-      <h2>Other text to hide</h2>
-      <p class="soft">Streets found on the return. Add anything else, such as a username or an account nickname.</p>
-      <ul class="rows plain" id="texts"></ul>
-      <button class="quiet" id="addText">Add text</button>
-    </section>
-    <section class="part" id="orgPart">
-      <h2>Employers, payers and firms</h2>
-      <p class="soft">These help with a review, so they stay visible unless you tick them.</p>
-      <ul class="rows orgs" id="orgs"></ul>
-    </section>
-    <section class="part">
-      <h2>Hidden automatically</h2>
-      <p class="soft">Untick a kind to leave it visible.</p>
-      <div class="checks" id="kinds"></div>
-      <p id="numbers" class="soft"></p>
-      <p>
-        <label><input type="radio" name="ssn" value="last4" checked>Show SSNs as XXX-XX-1234</label><br>
-        <label><input type="radio" name="ssn" value="full">Hide every SSN digit</label>
-      </p>
-    </section>
-    <div class="actions"><button class="go" id="redact">Redact this PDF</button>
-      <button class="quiet" id="toResult" hidden>Back to the result</button></div>
+  <div id="list" hidden>
+    <div id="entries">
+      <div class="all">
+        <h1 tabindex="-1">Check what will be hidden</h1>
+        <p id="found"></p>
+        <p class="look" id="warn" hidden></p>
+        <section class="part"><h2>People</h2><ul class="rows" id="people"></ul></section>
+        <section class="part"><h2>Businesses and trusts</h2><ul class="rows" id="businesses"></ul></section>
+        <section class="part"><h2>Streets and other text</h2><ul class="rows" id="texts"></ul></section>
+        <p class="adders"><span class="soft">Something missing?</span>
+          <button class="quiet" id="addPerson">Add a person</button>
+          <button class="quiet" id="addBusiness">Add a business</button>
+          <button class="quiet" id="addText">Add other text</button></p>
+        <section class="part" id="orgPart">
+          <h2>Employers, payers and firms</h2>
+          <p class="soft">These help with a review, so they stay visible unless you tick them.</p>
+          <ul class="rows" id="orgs"></ul>
+        </section>
+        <section class="part">
+          <h2>Hidden automatically</h2>
+          <p id="auto"></p>
+          <p id="kept" class="look" hidden></p>
+          <details id="settings"><summary>Change this</summary>
+            <p>
+              <label><input type="radio" name="ssn" value="last4" checked>Show SSNs as XXX-XX-1234</label><br>
+              <label><input type="radio" name="ssn" value="full">Hide every SSN digit</label>
+            </p>
+            <p class="soft">Untick a kind to leave it visible.</p>
+            <div class="checks" id="kinds"></div>
+          </details>
+        </section>
+      </div>
+      <div class="foot">
+        <p id="undone" role="status" hidden></p>
+        <button class="go" id="redact">Redact this PDF</button>
+        <button class="quiet" id="toResult" hidden>Back to the result</button>
+      </div>
+    </div>
+    <div id="original">
+      <div class="tools">
+        <span class="where" id="peekWhere" role="status"></span>
+        <button class="quiet" id="peekPrev">Previous</button>
+        <button class="quiet" id="peekNext">Next</button>
+        <span class="soft">Yellow will be hidden</span>
+        <span class="zoom"><button class="quiet" id="peekOut">Smaller</button><button class="quiet" id="peekIn">Larger</button></span>
+      </div>
+      <div class="scroller" id="peek" tabindex="0" role="region" aria-label="Your return, before redaction"></div>
+    </div>
   </div>
 
   <div id="result" hidden>
-    <div id="pages"></div>
+    <ol id="strip" aria-label="Pages"></ol>
+    <div id="sheet">
+      <div class="tools">
+        <span class="where" id="where" role="status"></span>
+        <button class="quiet" id="prev">Previous</button>
+        <button class="quiet" id="next">Next</button>
+        <span class="zoom"><button class="quiet" id="out">Smaller</button><button class="quiet" id="in">Larger</button></span>
+      </div>
+      <div class="scroller" id="scroller" tabindex="0" role="region" aria-label="Page picture"></div>
+    </div>
     <aside id="side">
-      <h1>Look through every page</h1>
-      <p>If something is still showing, drag a box over it and redact again. Or edit the list to hide it everywhere.</p>
+      <h1 tabindex="-1" id="task"></h1>
+      <p id="how"></p>
+      <div id="serious"></div>
+      <div id="waiting" hidden><p id="changes"></p><button class="go" id="again">Apply changes</button></div>
       <div class="actions">
+        <button class="go" id="good">This page looks right</button>
         <button class="go" id="save">Save redacted PDF</button>
-        <button class="go" id="again" hidden>Redact again</button>
         <button class="quiet" id="edit">Edit the list</button>
       </div>
       <p id="saved" role="status"></p>
-      <section id="askPart"><h2>Needs your eyes</h2><ul id="ask"></ul></section>
+      <div id="after" hidden>
+        <h2>Before you share it</h2>
+        <ul>
+          <li>Open the saved copy and look through it once more.</li>
+          <li>Send the file whose name starts with Redacted. The original still shows everything.</li>
+          <li>Amounts, places and employers are still readable, and could hint at who you are.</li>
+        </ul>
+      </div>
+      <section id="pagePart"><h2 id="pageTitle">Look closely here</h2><ul class="notes" id="pageNotes"></ul></section>
       <section>
-        <h2 id="count"></h2>
+        <h2>Still see something?</h2>
+        <p class="soft">Drag a box over it on the page, or type it here to hide it on every page. Mark everything first, then apply once.</p>
+        <form id="more"><input type="text" id="extra" aria-label="Text to hide on every page" autocomplete="off" spellcheck="false"><button class="second">Hide</button></form>
+      </section>
+      <section id="askPart"><h2>About the whole return</h2><ul class="notes" id="ask"></ul></section>
+      <section><h2>Hidden on this page</h2><ul class="gone" id="gone"></ul></section>
+      <section>
+        <details><summary id="count"></summary>
         <table>
           <thead><tr>
             <th scope="col" data-key="page"><button>Page</button></th>
@@ -179,13 +271,15 @@ td .quiet,#ask .quiet{padding:0}
             <th scope="col" data-key="label"><button>Shown as</button></th>
           </tr></thead>
           <tbody id="report"></tbody>
-        </table>
+        </table></details>
         <button class="quiet" id="saveReport">Save this report</button>
       </section>
     </aside>
   </div>
-  <div id="work" hidden role="status"><div class="sweep"></div><span id="working"></span></div>
-  <p class="error" id="error" role="alert"></p>
+  <div id="status">
+    <div id="work" hidden><div class="sweep unknown" id="sweep"></div><span id="working" role="status"></span><button class="quiet" id="stop">Stop</button></div>
+    <p class="error" id="error" role="alert" hidden><span id="errorText"></span><button class="quiet" id="dismiss">Close</button></p>
+  </div>
 </main>
 <script nonce="{{nonce}}">
 "use strict";
@@ -194,7 +288,7 @@ const token = location.hash.slice(1) || sessionStorage.getItem("tax-pdf-redactor
 sessionStorage.setItem("tax-pdf-redactor", token);
 history.replaceState(null, "", "/");
 
-let state = {}, view = "choose", boxes = {}, sort = {key: "page", dir: 1}, urls = [];
+let state = {}, view = "choose", boxes = {}, sort = {key: "page", dir: 1};
 
 const call = (path, options = {}) => fetch(path, {...options, headers: {...options.headers, "X-Redactor-Key": token}});
 // Says which document this window is showing, so it can never act on one opened elsewhere
@@ -211,27 +305,50 @@ function show(next) {
   for (const v of ["choose", "list", "result"]) $(v).hidden = v !== next;
   $("restart").hidden = next === "choose";
   scrollTo(0, 0);
+  if (next === "result") { refresh(); $("task").focus(); return; }
+  if (next === "list") tidy();
+  document.querySelector(`#${next} h1`).focus();
 }
-function fail(text) { $("error").textContent = text ? text[0].toUpperCase() + text.slice(1) + "." : ""; }
+function fail(text) { $("errorText").textContent = text ? text[0].toUpperCase() + text.slice(1) + "." : ""; $("error").hidden = !text; }
+$("dismiss").onclick = () => fail("");
+$("stop").onclick = () => call("/api/stop", {method: "POST", body: ""});
+
+let began = null;  // when the current run of pages started, to estimate what is left
+function progress() {
+  const p = state.progress;
+  $("sweep").classList.toggle("unknown", !p);
+  $("sweep").style.backgroundSize = p ? `${100 * p[0] / p[1]}% 100%` : "";
+  let text = state.message;
+  if (!p) began = null;
+  else {
+    if (!began || began.total !== p[1] || p[0] < began.done) began = {total: p[1], done: p[0], at: Date.now()};
+    const left = (Date.now() - began.at) / (p[0] - began.done) * (p[1] - p[0]) / 60000;
+    text += `: ${Math.round(100 * p[0] / p[1])}% done`;
+    if (p[0] - began.done >= 5 && left > .75) text += `, about ${plural(Math.ceil(left), "minute")} left for this step`;
+  }
+  if ($("working").textContent !== text) $("working").textContent = text;
+  $("stop").hidden = /window that opened|^(Saving|Stopping|Closing)/.test(state.message);
+}
 
 async function wait() {
   for (;;) {
     let r;
     try { r = await call("/api/state"); } catch { fail("Tax PDF Redactor was closed. Start it again to continue"); break; }
     if (r.status === 403) { fail("this window has expired. Open Tax PDF Redactor again from the terminal or its icon"); break; }
-    state = await r.json();
-    $("working").textContent = state.message;
+    const now = await r.json();
+    state = now.busy ? {...state, ...now} : now;  // the last result stays usable during the work
+    progress();
     $("work").hidden = !state.busy;
     if (!state.busy) break;
     await new Promise(ok => setTimeout(ok, 400));
   }
   $("work").hidden = true;
-  for (const b of document.querySelectorAll(".go")) b.disabled = false;
+  for (const b of document.querySelectorAll(".go,.second")) b.disabled = false;
 }
 async function send(path, options) {
   fail("");
-  for (const b of document.querySelectorAll(".go")) b.disabled = true;
-  $("work").hidden = false; $("working").textContent = "Starting";
+  for (const b of document.querySelectorAll(".go,.second")) b.disabled = true;
+  state.progress = null; state.message = "Starting"; progress(); $("work").hidden = false;
   let problem = "";
   try {
     const r = await call(path, {method: "POST", ...options});
@@ -247,7 +364,7 @@ async function opening(path, options) {
   const ok = await send(path, options);
   $("lock").hidden = !state.locked;
   if (state.locked) { $("password").value = ""; $("password").focus(); }
-  if (ok && !state.cancelled) { showing = state.doc; boxes = {}; fillList(); show("list"); }
+  if (ok && !state.cancelled) { showing = state.doc; boxes = {}; appliedBody = ""; seen = new Map(); at = 0; fillList(); show("list"); }
 }
 const open = file => file && opening("/api/open", {body: file, headers: {"X-Name": encodeURIComponent(file.name)}});
 // Use the computer's own file window, so the result can be saved beside the original
@@ -263,9 +380,16 @@ addEventListener("drop", e => {
 });
 $("restart").onclick = async () => {
   if (!confirm("Close this return? Anything you have not saved will be cleared.")) return;
-  await call("/api/clear", {method: "POST", body: "", headers: mine()});
-  boxes = {}; fail(""); $("saved").textContent = ""; clearPages();
-  for (const id of ["people", "businesses", "texts", "orgs", "report", "ask"]) $(id).replaceChildren();
+  // The app stops any work in progress and forgets the return. Leave only once it says so.
+  let r;
+  try { r = await call("/api/clear", {method: "POST", body: "", headers: mine()}); } catch { return fail("Tax PDF Redactor was closed. Start it again to continue"); }
+  if (!r.ok) return fail("another PDF was opened in a different window, so this one is already closed. Refresh this page");
+  fail(""); $("work").hidden = false;
+  await wait();
+  if (state.draft) return fail("the return could not be closed. Try again");
+  boxes = {}; appliedBody = ""; seen = new Map(); dropPictures();
+  for (const id of ["people", "businesses", "texts", "orgs", "report", "ask", "strip", "scroller", "serious", "pageNotes", "gone", "peek"]) $(id).replaceChildren();
+  $("saved").textContent = ""; $("after").hidden = true; $("extra").value = "";
   show("choose");
 };
 
@@ -275,7 +399,18 @@ const field = (value, label, cls = "") => {
   i.setAttribute("aria-label", label);
   return i;
 };
-function remover(li) { return el("button", {className: "quiet", textContent: "Remove", onclick: () => li.remove()}); }
+function remover(li, name) {
+  const b = el("button", {className: "quiet", textContent: "Don't hide", onclick: () => {
+    const text = name(), next = li.nextSibling, from = li.parentNode;
+    li.remove(); tidy();
+    if (!text) return;
+    const undo = el("button", {className: "quiet", textContent: "Undo", onclick: () => {
+      from.insertBefore(li, next && next.parentNode === from ? next : null);
+      $("undone").hidden = true; tidy(); select(li); li.querySelector("input").focus(); }});
+    $("undone").replaceChildren(`${text} is off the list and may stay visible. `, undo); $("undone").hidden = false; undo.focus();
+  }});
+  return b;
+}
 // Same rules as the PDF: two letters of each name, or one if the name is very short
 const plain = t => t.replace(/[^\p{L}\p{N}]/gu, "");
 const short = t => plain(t).slice(0, plain(t).length > 3 ? 2 : 1) + "***";
@@ -283,88 +418,309 @@ const LEGAL = /^(llc|l+lp|lp|inc|incorporated|corp|corporation|co|company|ltd|li
 const maskBusiness = name => name.split(/\s+/).filter(t => plain(t) && !LEGAL.test(plain(t))).slice(0, 2).map(short).join(" ");
 const mask = name => name.replaceAll(",", " ").split(/\s+/).filter(t => /[^\W\d_]{2}|[^\x00-\x7f]/.test(t) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(t))
   .map(short).join(" ");
-function addPerson(name = "", label = "", letters = true, entity = false) {
-  const li = el("li"), printed = field(name, "Name on the return"), bar = field(label, "Shown instead", "bar");
-  const box = el("input", {type: "checkbox", checked: letters});
+// One entry of the list. `spots` holds where it is printed: page, then the area as fractions.
+function entry(li, input, ask, role) {
+  li.ask = ask; li.spots = null;
+  const who = el("p", {className: "who"});
+  li.told = () => {
+    const pages = [...new Set((li.spots || []).map(s => s[0]))], lost = li.spots && !pages.length && input.value.trim();
+    who.classList.toggle("lost", !!lost);
+    const say = role();
+    who.replaceChildren(say ? say + (pages.length ? ", " : lost ? ". " : "") : "");
+    if (pages.length) who.append(el("button", {className: "quiet", textContent: (say ? "on " : "On ") + pagesText(pages), onclick: () => {
+      const next = li === chosen ? pages.find(p => p > peekAt + 1) ?? pages[0] : pages[0]; select(li, false); peek(next - 1, true); }}));
+    if (lost) who.append(el("span", {textContent: "Not found on the return. Check the spelling."}));
+  };
+  li.addEventListener("focusin", () => { if (li !== chosen) select(li); });
+  input.addEventListener("input", () => { clearTimeout(li.timer); li.timer = setTimeout(() => locate([li], true), 250); });
+  return who;
+}
+function addPerson(name = "", label = "", letters = true, entity = false, role = "Added by you") {
+  const li = el("li"), printed = field(name, entity ? "Business on the return" : "Name on the return"), bar = field(label, "Label to show instead");
+  const box = el("input", {type: "checkbox", checked: letters}), shown = el("span", {className: "tag"});
   li.dataset.label = label;
-  const sync = () => { bar.readOnly = box.checked; bar.value = box.checked ? (entity ? maskBusiness : mask)(printed.value) : li.dataset.label; };
-  printed.oninput = sync; box.onchange = sync;
-  bar.oninput = () => { li.dataset.label = bar.value; };
-  li.append(printed, bar, el("label", {}, box, "First letters"), remover(li)); sync();
+  const sync = () => { bar.hidden = box.checked; shown.textContent = (box.checked ? (entity ? maskBusiness : mask)(printed.value) : li.dataset.label) || "***"; };
+  bar.oninput = () => { li.dataset.label = bar.value; sync(); };
+  printed.addEventListener("input", sync); box.onchange = sync;
+  const who = entry(li, printed, () => ({name: printed.value, entity}), () => role);
+  const more = el("div", {className: "more"}, el("label", {}, box, "Show the first letters"), bar);
+  const change = el("button", {className: "quiet", textContent: "Change", onclick: () => { change.setAttribute("aria-expanded", more.classList.toggle("open")); }});
+  change.setAttribute("aria-expanded", "false");
+  li.append(el("div", {className: "line"}, printed, remover(li, () => printed.value.trim())),
+    el("div", {className: "line"}, who, el("span", {}, shown, " ", change)), more); sync();
   $(entity ? "businesses" : "people").append(li); return li;
 }
 function addText(value = "") {
-  const li = el("li");
-  li.append(field(value, "Text to hide"), remover(li));
+  const li = el("li"), text = field(value, "Text to hide");
+  const who = entry(li, text, () => ({text: text.value}), () => "");
+  li.append(el("div", {className: "line"}, text, remover(li, () => text.value.trim())), who);
   $("texts").append(li); return li;
 }
+const listItems = () => [...$("people").children, ...$("businesses").children, ...$("texts").children, ...$("orgs").children];
+// Ask the app where these entries are printed, and mark them on the page
+async function locate(items, show = false) {
+  const asked = items.map(li => JSON.stringify(li.ask()));
+  let found;
+  try {
+    const r = await call("/api/places", {method: "POST", body: `[${asked}]`, headers: mine()});
+    if (!r.ok) return;
+    found = (await r.json()).places;
+  } catch { return; }
+  items.forEach((li, i) => { if (JSON.stringify(li.ask()) === asked[i]) { li.spots = found[i]; li.told(); } });
+  if (show && chosen && items.includes(chosen)) select(chosen); else drawSpots();
+}
+function tidy() {  // headings without entries, and what is left visible
+  for (const id of ["people", "businesses", "texts"]) $(id).parentNode.hidden = !$(id).children.length;
+  const left = [...$("kinds").querySelectorAll("input:not(:checked)")].map(i => state.kinds?.[i.value] || i.value);
+  $("kept").hidden = !left.length; $("kept").textContent = `You chose to leave visible: ${left.join(", ")}.`;
+  if (chosen && !chosen.isConnected) chosen = null;
+  drawSpots();
+}
+
+// The return as it is, beside the list
+let chosen = null, peekAt = 0, peekZoom = 1;
+function select(li, turn = true) {
+  chosen?.classList.remove("active");
+  chosen = li; li.classList.add("active");
+  const pages = (li.spots || []).map(s => s[0] - 1);
+  if (turn && pages.length && !pages.includes(peekAt)) peek(pages[0], true); else { drawSpots(); if (turn) toSpot(); }
+}
+function toSpot() {
+  const m = $("peek").querySelector(".spot.on"), p = $("peek");
+  if (!m) return;
+  const a = m.getBoundingClientRect(), b = p.getBoundingClientRect();
+  if (a.top < b.top || a.bottom > b.bottom || a.left < b.left || a.right > b.right)
+    p.scrollBy(a.left - b.left - b.width / 2, a.top - b.top - b.height / 3);
+}
+function drawSpots() {
+  const canvas = $("peek").firstChild;
+  if (!canvas || !state.draft) return;
+  canvas.querySelectorAll(".spot").forEach(e => e.remove());
+  const put = (spots, on) => { for (const [page, x0, y0, x1, y1] of spots || []) if (page === peekAt + 1) {
+    const e = el("div", {className: on ? "spot on" : "spot"});
+    Object.assign(e.style, {left: x0 * 100 + "%", top: y0 * 100 + "%", width: (x1 - x0) * 100 + "%", height: (y1 - y0) * 100 + "%"}); canvas.append(e); } };
+  const off = new Set([...$("kinds").querySelectorAll("input:not(:checked)")].map(i => i.value));
+  for (const f of state.draft.found) if (!off.has(f.kind)) put(f.spots, false);
+  for (const li of listItems()) if (li === chosen || !li.closest("#orgs") || li.querySelector("input").checked) put(li.spots, li === chosen);
+}
+async function peek(n, find = false) {
+  const size = state.draft.sizes[n], total = state.draft.sizes.length, img = el("img", {alt: `Page ${n + 1} of your return`, draggable: false});
+  peekAt = n;
+  img.width = Math.round(size[0]); img.height = Math.round(size[1]);
+  const canvas = el("div", {className: "canvas"}, img); canvas.style.width = peekZoom * 100 + "%";
+  $("peek").replaceChildren(canvas); $("peek").scrollTo(0, 0);
+  $("peekWhere").textContent = `Page ${n + 1} of ${total}`; $("peekPrev").disabled = !n; $("peekNext").disabled = n === total - 1;
+  drawSpots(); if (find) toSpot();
+  try { img.src = await picture(n, "original"); } catch { if (peekAt === n) fail(`page ${n + 1} could not be shown. Choose it again`); }
+}
+$("peekPrev").onclick = () => peek(peekAt - 1); $("peekNext").onclick = () => peek(peekAt + 1);
+function peekLook(step) { peekZoom = Math.min(3, Math.max(1, peekZoom + step)); if ($("peek").firstChild) $("peek").firstChild.style.width = peekZoom * 100 + "%"; $("peekOut").disabled = peekZoom <= 1; $("peekIn").disabled = peekZoom >= 3; }
+$("peekIn").onclick = () => { peekLook(.5); toSpot(); }; $("peekOut").onclick = () => peekLook(-.5); $("peekOut").disabled = true;
+$("kinds").addEventListener("change", tidy);
+
 function plural(n, one, many = one + "s") { return `${n} ${n === 1 ? one : many}`; }
 function fillList() {
   const d = state.draft;
   for (const id of ["people", "businesses", "texts", "orgs", "kinds"]) $(id).replaceChildren();
-  d.people.forEach(p => addPerson(p.name, p.label, p.letters, p.entity));
+  d.people.forEach(p => addPerson(p.name, p.label, p.letters, p.entity, p.label));
   d.streets.forEach(addText);
   $("orgPart").hidden = !d.orgs.length;
   d.orgs.forEach(o => {
-    const box = el("input", {type: "checkbox", value: o});
-    $("orgs").append(el("li", {}, el("span", {textContent: o}), el("label", {}, box, "Hide")));
+    const li = el("li"), box = el("input", {type: "checkbox", value: o, onchange: drawSpots});
+    const who = entry(li, box, () => ({text: o}), () => "");
+    li.append(el("div", {className: "line"}, el("span", {className: "org", textContent: o}), el("label", {}, box, "Hide")), who);
+    $("orgs").append(li);
   });
   for (const [k, name] of Object.entries(state.kinds))
     $("kinds").append(el("label", {}, el("input", {type: "checkbox", value: k, checked: true}), name));
-  $("numbers").textContent = d.numbers.length ? "Found: " + d.numbers.join(", ") + "." : "";
-  $("found").textContent = `Read ${plural(d.pages, "page")} of ${state.name} and found ${plural(d.people.filter(p => !p.entity).length, "person", "people")}, ${plural(d.people.filter(p => p.entity).length, "business or trust", "businesses or trusts")} and ${plural(d.streets.length, "street address", "street addresses")}.`;
+  const counts = Object.entries(d.counts).map(([k, n]) => `${state.kinds[k]} (${n})`);
+  $("auto").textContent = counts.length ? `Found so far: ${counts.join(", ")}. The full check looks for more.` : "None found yet. The full check looks again.";
+  const n = [d.people.filter(p => !p.entity).length, d.people.filter(p => p.entity).length];
+  const has = [n[0] && plural(n[0], "person", "people"), n[1] && plural(n[1], "business or trust", "businesses or trusts"), d.streets.length && plural(d.streets.length, "street address", "street addresses")].filter(Boolean);
+  $("found").textContent = `Found ${has.length > 1 ? has.slice(0, -1).join(", ") + " and " + has[has.length - 1] : has[0] || "no names"} on ${plural(d.pages, "page")}. Is everyone here, spelled as on the return?`;
   const warn = [d.warning && d.warning[0].toUpperCase() + d.warning.slice(1),
     d.unread.length && `Page ${d.unread.join(", ")} could not be read and will be blacked out completely.`].filter(Boolean).join(" ");
   $("warn").textContent = warn; $("warn").hidden = !warn;
-  $("toResult").hidden = true; listChanged = false;
+  $("toResult").hidden = true; $("undone").hidden = true; $("settings").open = false;
+  opened();
 }
-$("addPerson").onclick = () => addPerson("", `Person ${$("people").children.length + 1}`).querySelector("input").focus();
-$("addBusiness").onclick = () => addPerson("", `Business ${$("businesses").children.length + 1}`, true, true).querySelector("input").focus();
-$("addText").onclick = () => addText().querySelector("input").focus();
+function opened() {  // the entries are in place: show the return beside them
+  chosen = null; peek(0); tidy();
+  const first = $("people").firstChild || $("businesses").firstChild;
+  if (first) select(first);
+  locate(listItems(), true);
+}
+const added = li => { tidy(); li.querySelector("input").focus(); };
+$("addPerson").onclick = () => added(addPerson("", `Person ${$("people").children.length + 1}`));
+$("addBusiness").onclick = () => added(addPerson("", `Business ${$("businesses").children.length + 1}`, true, true));
+$("addText").onclick = () => added(addText());
 $("toResult").onclick = () => show("result");
 
-async function redact() {
-  const body = {
+// Everything the redaction depends on. Comparing it with what was applied shows what is still waiting.
+function request() {
+  return {
     people: [...$("people").children, ...$("businesses").children].map(li => ({entity: li.parentNode.id === "businesses", name: li.querySelector("input").value, label: li.dataset.label,
       letters: li.querySelector("[type=checkbox]").checked})),
-    literals: [...[...$("texts").querySelectorAll("input")].map(i => i.value),
+    literals: [...[...$("texts").querySelectorAll("input")].map(i => i.value).filter(t => t.trim()),
                ...[...$("orgs").querySelectorAll("input:checked")].map(i => i.value)],
     keep: [...$("kinds").querySelectorAll("input:not(:checked)")].map(i => i.value),
-    ssn: document.querySelector("[name=ssn]:checked").value, boxes};
-  if (await send("/api/redact", {body: JSON.stringify(body), headers: mine()})) { await fillResult(); show("result"); }
+    ssn: document.querySelector("[name=ssn]:checked").value,
+    boxes: Object.fromEntries(Object.entries(boxes).filter(([, b]) => b.length))};
+}
+async function redact() {
+  const body = JSON.stringify(request());
+  if (await send("/api/redact", {body, headers: mine()}) && !state.cancelled) { appliedBody = body; fillResult(); show("result"); }
+  else if (view === "result") refresh();
 }
 $("redact").onclick = redact;
 $("again").onclick = redact;
 
-// Result
-function clearPages() { urls.forEach(URL.revokeObjectURL); urls = []; $("pages").replaceChildren(); }
-async function fillResult() {
-  const r = state.result;
-  listChanged = false;
-  clearPages(); $("saved").textContent = ""; $("again").hidden = true; $("toResult").hidden = false;
-  for (const li of [...$("people").children, ...$("businesses").children, ...$("texts").children])
-    li.classList.toggle("unused", r.unused.includes(li.querySelector("input").value.trim()));
-  const asks = [...r.questions];
-  if (r.unused.length) asks.unshift({page: null, text: `${plural(r.unused.length, "entry", "entries")} on your list ${r.unused.length === 1 ? "was" : "were"} not found: ${r.unused.join(", ")}. Check the spelling.`});
-  $("askPart").hidden = !asks.length;
-  $("ask").replaceChildren(...asks.map(q => {
-    const li = el("li");
-    if (q.page) li.append(pageLink(q.page, `Page ${q.page}`), " ");
-    li.append(q.text); return li;
-  }));
-  $("count").textContent = `${plural(r.items.length, "item")} hidden`;
-  sort = {key: "page", dir: 1}; fillReport();
-  for (let n = 0; n < r.sizes.length; n++) {
-    const url = URL.createObjectURL(await (await call(`/api/page/${n}`, {headers: mine()})).blob());
-    urls.push(url);
-    const canvas = el("div", {className: "canvas"}, el("img", {src: url, alt: `Redacted page ${n + 1}`, draggable: false}));
-    canvas.dataset.n = n;
-    marking(canvas, n);
-    $("pages").append(el("figure", {className: "page", id: `page-${n + 1}`}, el("figcaption", {textContent: `Page ${n + 1} of ${r.sizes.length}`}), canvas));
-  }
+// Result: one page at a time
+let appliedBody = "", at = 0, zoom = 1, seen = new Map(), dismissed = new Set(), pictures = new Map();
+const isSeen = n => seen.get(n) === state.result.marks[n];  // a page that changed must be looked at again
+function dropPictures(kind = "") {
+  for (const [key, p] of pictures) if (key.startsWith(kind)) { p.then(URL.revokeObjectURL, () => {}); pictures.delete(key); }
 }
+function picture(n, kind = "page") {
+  const key = `${kind}/${n}`;
+  if (!pictures.has(key)) {
+    const p = call(`/api/${key}`, {headers: mine()}).then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => URL.createObjectURL(b));
+    p.catch(() => pictures.delete(key));
+    pictures.set(key, p);
+  }
+  return pictures.get(key);
+}
+function waiting() {
+  const now = request(), was = JSON.parse(appliedBody || "{}");
+  const pages = [...new Set([...Object.keys(now.boxes), ...Object.keys(was.boxes || {})])].map(Number)
+    .filter(n => JSON.stringify(now.boxes[n] || []) !== JSON.stringify((was.boxes || {})[n] || [])).sort((a, b) => a - b);
+  const list = JSON.stringify({...now, boxes: 0}) !== JSON.stringify({...was, boxes: 0});
+  return {pages, list, any: list || pages.length > 0};
+}
+function pageRanges(pages) {  // 1, 2, 3, 7 as "1 to 3, 7"
+  const out = [];
+  for (const p of pages) { const l = out[out.length - 1]; if (l && p === l[1] + 1) l[1] = p; else out.push([p, p]); }
+  return out.map(([a, b]) => a === b ? `${a}` : b === a + 1 ? `${a}, ${b}` : `${a} to ${b}`).join(", ");
+}
+const pagesText = pages => `${pages.length === 1 ? "page" : "pages"} ${pageRanges(pages)}`;
+
+function fillResult() {
+  const r = state.result;
+  dropPictures("page/"); dismissed = new Set();
+  at = Math.min(at, r.sizes.length - 1);
+  $("saved").textContent = ""; $("after").hidden = true; $("toResult").hidden = false;
+  const whole = r.questions.filter(q => !q.page).map(q => el("li", {textContent: q.text}));
+  // The same remark on many pages is said once, with the pages it is about.
+  const same = new Map();
+  for (const q of r.questions) if (q.page) same.set(q.text, [...same.get(q.text) || [], q.page]);
+  for (const [text, pages] of same) if (pages.length > 2)
+    whole.push(el("li", {}, pageLink(pages[0], pagesText(pages).replace("p", "P")), " " + text.replace("This page includes a", "These include a").replace("This page is a scan", "These are scans")));
+  $("askPart").hidden = !whole.length; $("ask").replaceChildren(...whole);
+  $("count").textContent = `All ${plural(r.items.length, "hidden item")}`;
+  sort = {key: "page", dir: 1}; fillReport();
+  $("strip").replaceChildren(...r.sizes.map((_, n) => el("li", {}, el("button", {onclick: () => go(n)}, el("span", {className: "n", textContent: n + 1})))));
+  go(at);
+}
+async function go(n) {
+  const r = state.result;
+  at = n;
+  const canvas = el("div", {className: "canvas"}), img = el("img", {alt: `Redacted page ${n + 1}`, draggable: false});
+  img.width = Math.round(r.sizes[n][0]); img.height = Math.round(r.sizes[n][1]);  // keeps its place while loading
+  canvas.append(img); canvas.style.width = zoom * 100 + "%";
+  marking(canvas, n);
+  for (const b of boxes[n] || []) addBox(canvas, n, b);
+  $("scroller").replaceChildren(canvas); $("scroller").scrollTo(0, 0);
+  $("where").textContent = `Page ${n + 1} of ${r.sizes.length}`;
+  $("prev").disabled = !n; $("next").disabled = n === r.sizes.length - 1;
+  const notes = r.questions.filter(q => q.page === n + 1);
+  $("pagePart").hidden = !notes.length;
+  $("pageNotes").replaceChildren(...notes.map(q => el("li", {textContent: q.text.replace(/^This page/, "It")})));
+  const counts = new Map();
+  for (const i of r.items) if (i.page === n + 1) counts.set(i.label, [i.kind, (counts.get(i.label)?.[1] || 0) + 1]);
+  $("gone").replaceChildren(...[...counts].map(([label, [kind, c]]) =>
+    el("li", {title: kind}, el("span", {className: "tag", textContent: label}), c > 1 ? ` ${c} times` : "")));
+  if (!counts.size) $("gone").append(el("li", {className: "soft", textContent: "Nothing"}));
+  refresh();
+  $("strip").children[n].scrollIntoView({block: "nearest", inline: "nearest"});
+  try { img.src = await picture(n); } catch { if (at === n) fail(`page ${n + 1} could not be shown. Choose it again`); }
+  if (n + 1 < r.sizes.length && at === n) picture(n + 1).catch(() => {});  // have the next one ready
+}
+function look(step) { zoom = Math.min(3, Math.max(1, zoom + step)); const c = $("scroller").firstChild; if (c) c.style.width = zoom * 100 + "%"; $("out").disabled = zoom <= 1; $("in").disabled = zoom >= 3; }
+$("in").onclick = () => look(.5); $("out").onclick = () => look(-.5); $("out").disabled = true;
+$("prev").onclick = () => go(at - 1); $("next").onclick = () => go(at + 1);
+
+const TICK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M2.5 8.5l3.6 3.6L13.5 4.2"/></svg>';
+// Bring everything that depends on what is checked, waiting or serious up to date
+function refresh() {
+  const r = state.result;
+  if (!r) return;
+  const w = waiting(), total = r.sizes.length, left = r.sizes.map((_, n) => n).filter(n => !isSeen(n));
+  const noted = new Set(r.questions.map(q => q.page).filter(Boolean));
+  const names = r.unlisted.filter(u => u.pages.length && !dismissed.has(u.name) && !listed(u.name));
+  names.forEach(u => u.pages.forEach(p => noted.add(p)));
+  [...$("strip").children].forEach((li, n) => {
+    const b = li.firstChild, says = [`Page ${n + 1}`];
+    b.classList.toggle("look-here", noted.has(n + 1) && !isSeen(n)); if (noted.has(n + 1) && !isSeen(n)) says.push("look closely");
+    b.classList.toggle("changed", w.pages.includes(n)); if (w.pages.includes(n)) says.push("changes waiting");
+    b.querySelector("svg")?.remove();
+    if (isSeen(n)) { b.insertAdjacentHTML("beforeend", TICK); says.push("checked"); }
+    b.setAttribute("aria-label", says.join(", "));
+    if (n === at) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  const finished = !left.length;
+  $("task").textContent = finished ? "Every page is checked" : isSeen(at) ? "Page checked" : "Look through this page";
+  $("how").textContent = finished ? "Your redacted copy is ready to save."
+    : `${total - left.length} of ${plural(total, "page")} checked. Nothing private should be readable.`;
+  $("good").hidden = finished;
+  $("good").textContent = isSeen(at) ? `Go to page ${(left.find(n => n > at) ?? left[0]) + 1}` : "This page looks right";
+  $("waiting").hidden = !w.any;
+  $("changes").textContent = w.any ? `Not applied yet: ${[w.pages.length && `boxes on ${pagesText(w.pages.map(n => n + 1))}`, w.list && "changes to the list"].filter(Boolean).join(" and ")}.` : "";
+  $("again").className = finished ? "go" : "second";
+  $("save").className = finished && !w.any && !names.length ? "go" : "second";
+  const cards = names.map(u => {
+    const kids = [el("h2", {textContent: "This name is still showing"}),
+      el("p", {textContent: `${u.name}, on ${pagesText(u.pages)}.${u.instead ? ` Your list has "${u.instead}".` : " It is not on your list."}`})];
+    kids.push(el("div", {className: "actions"},
+      el("button", {className: "second", textContent: "Hide this name", onclick: () => { hide(u); refresh(); $("again").focus(); }}),
+      at === u.pages[0] - 1 ? "" : el("button", {className: "quiet", textContent: `Show page ${u.pages[0]}`, onclick: () => go(u.pages[0] - 1)}),
+      el("button", {className: "quiet", textContent: "Leave it visible", onclick: () => { dismissed.add(u.name); refresh(); $("task").focus(); }})));
+    return el("div", {}, ...kids);
+  });
+  const lost = r.unused.filter(t => !names.some(u => u.instead === t) && stillOnList(t));
+  if (lost.length) cards.push(el("div", {}, el("h2", {textContent: "Not found on the return"}),
+    el("p", {textContent: `${lost.join(", ")}. If the spelling differs from the return, it was not hidden.`}),
+    el("div", {className: "actions"}, el("button", {className: "quiet", textContent: "Check the spelling", onclick: () => { show("list"); const li = listItems().find(li => lost.includes(li.querySelector("input").value.trim())); if (li) li.querySelector("input").focus(); }}))));
+  $("serious").replaceChildren(...cards);
+}
+const entries = () => [...$("people").children, ...$("businesses").children, ...$("texts").children].map(li => li.querySelector("input"));
+const listed = name => entries().some(i => i.value.trim() === name);
+const stillOnList = text => entries().some(i => i.value.trim() === text);
+function hide(u) {
+  const old = u.instead && [...$("people").children, ...$("businesses").children].find(li => li.querySelector("input").value.trim() === u.instead);
+  if (old) { const i = old.querySelector("input"); i.value = u.name; i.dispatchEvent(new Event("input", {bubbles: true})); }
+  else { const li = addPerson(u.name, u.role, true, u.role.startsWith("Business"), u.role); locate([li]); }
+}
+$("good").onclick = () => {
+  if (!isSeen(at)) seen.set(at, state.result.marks[at]);
+  sessionStorage.setItem("checked", JSON.stringify([showing, [...seen]]));  // page numbers and fingerprints only
+  const left = state.result.sizes.map((_, n) => n).filter(n => !isSeen(n));
+  if (left.length) go(left.find(n => n > at) ?? left[0]);
+  else { refresh(); $("save").focus(); }
+};
+$("more").onsubmit = e => {
+  e.preventDefault();
+  const text = $("extra").value.trim();
+  if (!text) return $("extra").focus();
+  if (!stillOnList(text)) locate([addText(text)]);
+  $("extra").value = ""; refresh();
+};
+addEventListener("keydown", e => {
+  if (view !== "result" || e.altKey || e.ctrlKey || e.metaKey || e.target.closest("input,#scroller") || !$("work").hidden) return;
+  if (e.key === "ArrowLeft" && at) go(at - 1);
+  if (e.key === "ArrowRight" && at < state.result.sizes.length - 1) go(at + 1);
+});
 function pageLink(n, text) {
-  return el("button", {className: "quiet", textContent: text, onclick: () => $(`page-${n}`).scrollIntoView()});
+  return el("button", {className: "quiet", textContent: text, onclick: () => go(n - 1)});
 }
 function fillReport() {
   const {key, dir} = sort;
@@ -382,34 +738,34 @@ for (const th of document.querySelectorAll("th"))
   };
 
 // Boxes drawn by hand, stored as fractions of the page
-function pending() {
-  $("again").hidden = false;
-  $("saved").textContent = "Your changes are not applied yet. Press Redact again.";
-}
-let listChanged = false;
-$("list").addEventListener("input", () => { listChanged = true; });
-$("list").addEventListener("click", e => { if (e.target.textContent === "Remove") listChanged = true; });
-$("toResult").addEventListener("click", () => { if (listChanged) pending(); });
-// Boxes and list changes live only in this page until they are applied.
-addEventListener("beforeunload", e => { if (listChanged || !$("again").hidden) e.preventDefault(); });
-function drawBox(canvas, n, b, fresh) {
+addEventListener("beforeunload", e => { if (state.result && appliedBody && waiting().any) e.preventDefault(); });
+function drawBox(canvas, b) {
   const e = el("div", {className: "box"});
   const place = () => Object.assign(e.style, {left: b[0] * 100 + "%", top: b[1] * 100 + "%", width: (b[2] - b[0]) * 100 + "%", height: (b[3] - b[1]) * 100 + "%"});
   place(); canvas.append(e);
   return {e, place};
 }
+// A finished box: it can be removed, also after it has been applied
+function addBox(canvas, n, b, shape = drawBox(canvas, b)) {
+  const e = shape.e;
+  e.classList.toggle("done", (JSON.parse(appliedBody || "{}").boxes?.[n] || []).some(x => JSON.stringify(x) === JSON.stringify(b)));
+  const undo = el("button", {textContent: "\u00d7", onclick: () => { boxes[n] = boxes[n].filter(x => x !== b); e.remove(); refresh(); }});
+  undo.setAttribute("aria-label", "Remove this box");
+  if (b[2] > .92) Object.assign(undo.style, {left: "auto", right: "100%"});  // keep it on the page
+  e.append(undo);
+}
 function marking(canvas, n) {
   let start = null, b = null, shape = null;
-  const at = ev => { const r = canvas.getBoundingClientRect();
+  const spot = ev => { const r = canvas.getBoundingClientRect();
     return [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))]; };
   canvas.onpointerdown = ev => {
     if (ev.button || ev.target.closest("button")) return;
-    start = at(ev); b = [...start, ...start]; shape = drawBox(canvas, n, b);
+    start = spot(ev); b = [...start, ...start]; shape = drawBox(canvas, b);
     canvas.setPointerCapture(ev.pointerId);
   };
   canvas.onpointermove = ev => {
     if (!start) return;
-    const p = at(ev);
+    const p = spot(ev);
     b.splice(0, 4, Math.min(start[0], p[0]), Math.min(start[1], p[1]), Math.max(start[0], p[0]), Math.max(start[1], p[1]));
     shape.place();
   };
@@ -417,13 +773,8 @@ function marking(canvas, n) {
     if (!start) return;
     start = null;
     if (b[2] - b[0] < .005 || b[3] - b[1] < .003) { shape.e.remove(); return; }
-    const mine = b, e = shape.e;
-    (boxes[n] ??= []).push(mine);
-    const undo = el("button", {textContent: "\u00d7", onclick: () => { boxes[n] = boxes[n].filter(x => x !== mine); e.remove();
-      if (!document.querySelector(".box") && !listChanged) { $("again").hidden = true; $("saved").textContent = ""; } }});
-    undo.setAttribute("aria-label", "Remove this box");
-    if (b[2] > .92) Object.assign(undo.style, {left: "auto", right: "100%"});  // keep it on the page
-    e.append(undo); pending();
+    (boxes[n] ??= []).push(b);
+    addBox(canvas, n, b, shape); refresh();
   };
   canvas.onpointercancel = () => { if (start) { start = null; shape.e.remove(); } };
 }
@@ -433,13 +784,20 @@ function download(blob, name) {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 async function save(what) {
-  if (what === "pdf" && !$("again").hidden && !confirm("Your changes are not applied yet. Save without them?")) return;
+  if (what === "pdf") {
+    const left = state.result.sizes.map((_, n) => n + 1).filter(n => !isSeen(n - 1)), doubts = [];
+    if (waiting().any) doubts.push("Your latest changes are not applied yet.");
+    if ($("serious").querySelector(".second")) doubts.push("A name is still showing.");
+    if (left.length) doubts.push(`You have not checked ${pagesText(left)}.`);
+    if (doubts.length && !confirm(doubts.join("\n") + "\n\nSave anyway?")) return;
+  }
   if (!state.native) {
     const name = state.result.saveName;
     download(await (await call(`/api/${what}`, {headers: mine()})).blob(), what === "pdf" ? name : name.replace(/\.pdf$/, "_report.txt"));
+    if (what === "pdf") { $("saved").textContent = `${name} is in your browser's downloads.`; $("after").hidden = false; }
     return;
   }
-  if (await send(`/api/save/${what}`, {body: "", headers: mine()}) && state.saved) $("saved").textContent = state.saved + ".";
+  if (await send(`/api/save/${what}`, {body: "", headers: mine()}) && state.saved) { $("saved").textContent = state.saved + "."; if (what === "pdf") $("after").hidden = false; }
 }
 $("save").onclick = () => save("pdf");
 $("saveReport").onclick = () => save("report");
@@ -455,15 +813,18 @@ $("edit").onclick = () => show("list");
   const last = state.last;
   if (last) {
     for (const id of ["people", "businesses", "texts"]) $(id).replaceChildren();
-    last.people.forEach(p => addPerson(p.name, p.label, p.letters, p.entity));
+    const roles = new Map(state.draft.people.map(p => [p.name, p.label]));
+    last.people.forEach(p => addPerson(p.name, p.label, p.letters, p.entity, roles.get(p.name)));
     const orgs = [...$("orgs").querySelectorAll("input")];
     orgs.forEach(i => { i.checked = last.literals.includes(i.value); });
     last.literals.filter(t => t && !orgs.some(i => i.value === t)).forEach(addText);
     for (const i of $("kinds").querySelectorAll("input")) i.checked = !last.keep.includes(i.value);
     document.querySelector(`[name=ssn][value=${last.ssn}]`).checked = true;
     boxes = last.boxes || {};
+    opened();
   }
-  if (state.result) { await fillResult(); show("result"); } else show("list");
+  try { const [doc, pages] = JSON.parse(sessionStorage.getItem("checked")); if (doc === showing) seen = new Map(pages); } catch {}
+  if (state.result) { appliedBody = JSON.stringify(state.applied); fillResult(); show("result"); } else show("list");
 })();
 </script>
 </body>

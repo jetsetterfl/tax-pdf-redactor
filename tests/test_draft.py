@@ -348,3 +348,29 @@ def test_folder_run_does_not_redact_its_own_output_again(tmp_path):
     for _ in range(3):  # drafts the list, then redacts twice
         assert redactor.main([str(tmp_path)]) == 0
     assert sorted(p.name for p in tmp_path.glob("*.pdf")) == ["Redacted_a.pdf", "Redacted_a_2.pdf", "a.pdf"]
+
+
+def test_headings_are_not_people():
+    def read(text):
+        return redactor.person_name([redactor.Word(60 * i, 0, 60 * i + 50, 10, t) for i, t in enumerate(text.split())])
+    for text in ("Passive Activity Type", "Passive Activity TypeNot", "Passive Activity TypeOther", "Section A Increases",
+                 "Section B Decreases", "Beginning Basis", "Suspended Losses Allowed", "Internal Revenue Service",
+                 "Distributive Share Items", "Rental Real Estate", "OtherDeductions Net"):
+        assert read(text) is None, text
+    # Names that are also words, or have a capital inside, and a heading right after a name
+    for text in ("Grant Price", "Penny Cash", "James Bond", "Rose Share", "Ronan McDonald", "Ana DeLuca", "Ian MacArthur",
+                 "Page Banks", "Marisol T Okonkwo-Reyes", "April May", "LeAnn Major", "Will Self",
+                 "Ada Gross", "Alicia Key", "Maddox Prior", "Nguyen Thi Loan"):
+        assert read(text) == text
+    assert read("Marisol Okonkwo Total Losses") == "Marisol Okonkwo"
+    assert read("Marisol Okonkwo Total Income") == "Marisol Okonkwo"
+    assert read("Marisol Reyes Holding 123-45-6789") == "Marisol Reyes Holding"
+    assert read("Total Income") is None and read("Net Rental Income") is None
+    for text in ("Royalty Jones", "Ana Holding", "Sven Loss", "Holding Marie Berg", "Ann Books"):  # one such word is not enough
+        assert read(text) == text
+    assert not redactor.HEADING_WORDS & redactor.COMMON_NAMES
+
+
+def test_first_name_box_accepts_any_name():
+    words = [redactor.Word(60 * i, 0, 60 * i + 50, 10, t) for i, t in enumerate(["Royalty", "Holding"])]
+    assert redactor.person_name(words, labelled=True) == "Royalty Holding" and redactor.person_name(words) is None

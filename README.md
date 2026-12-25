@@ -4,7 +4,11 @@ Hide the personal details in a US tax return before you share it with an AI assi
 anyone else. Tax PDF Redactor finds names, Social Security numbers, bank details, addresses and
 more, lets you check the list, and makes a new PDF with them blacked out.
 
-**Everything happens on your own computer.** Nothing is uploaded.
+**Everything happens on your own computer.** No data is sent anywhere.
+
+![A made-up return being redacted: private details are found, checked beside the return, and blacked out](docs/demo.gif)
+
+*A made-up return, with the waiting time cut.*
 
 ![The same page before and after redaction](docs/images/before-after.png)
 
@@ -28,14 +32,15 @@ New here? Follow the [How-To guide](docs/HOW-TO.md). In short, install
 | Linux | `scripts/linux/start.sh` | `scripts/linux/stop.sh` |
 
 1. **Choose the PDF.** Tax PDF Redactor drafts a list of the people, businesses and streets in it.
-2. **Check the list.** Fix spellings, add anyone missing, tick employers to hide.
-3. **Review every page.** "Needs your eyes" lists what it could not do or is unsure about.
-   Drag a box over anything it missed, then press *Redact again*.
+2. **Check the list** beside your return, where everything to be hidden is marked yellow.
+   Fix spellings, add anyone missing, tick employers to hide.
+3. **Look through every page**, one at a time. It names anyone still showing and says where to look
+   closely. Drag a box over anything it missed, then press *Apply changes*.
 4. **Save.** The result goes beside the original as `Redacted_<original name>.pdf`.
    Nothing is written to disk before this, and the original is never changed.
 
 Names show their first two letters (`Ma*** Ok***`) so you can tell whose return it is.
-Untick *First letters* to show a label such as `Child A` instead.
+Press *Change* to show a label such as `Child A` instead.
 
 ### Without the window
 
