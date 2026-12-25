@@ -886,6 +886,8 @@ def find_private(words: list[Word], profile: Profile, *, seeds: dict[str, str] |
         if "signature" not in keep:
             for m in SIGNATURE_LABEL.finditer(row.text):
                 own = row.span(*m.span())
+                if mentions_signature(row, own):
+                    continue
                 first, last = row.words[own[0]], row.words[own[-1]]
                 stop = next((w.x0 - 3 for w in row.words[own[-1] + 1:]
                              if norm(w.text) == "date"), last.x1 + 230)
@@ -1359,6 +1361,24 @@ def label_gap(a: Word, b: Word) -> bool:
     between two boxes as "|"."""
     room = 8 if a.text.endswith((".", ",")) else 4.2  # scans leave more space after a period
     return a.text.endswith("|") or b.text.startswith("|") or b.x0 - a.x1 > max(room, 0.4 * max(a.h, b.h))
+
+
+def mentions_signature(row: Row, own: list[int]) -> bool:
+    """Is the word "signature" part of a sentence, rather than the label of a place to sign?
+    Only clear cases count, because a signature must never show by mistake."""
+    if len(own) > 1:
+        return False  # "Your signature", "Preparer's signature"
+    i, words = own[0], row.words
+    after = " ".join(norm(w.text) for w in words[i + 1:i + 4])
+    if re.match(r"(?:or (?:other )?)?authori(?:ty|ties|[sz]ations?)\b", after):  # to use an account, or to file for someone
+        return True
+    if not words[i].text.strip("([|_")[:1].islower():
+        return False
+    before = words[i - 1].text.strip("([|_") if phrase_start(row, i) < i else ""
+    if before in {"a", "the", "my", "or", "and", "as", "by", "of", "for", "electronic", "handwritten"}:
+        return True
+    # A line of running text can also start with the word, when the sentence began on the line above.
+    return not before and phrase_end(row, i) - i > 3
 
 
 def phrase_end(row: Row, i: int) -> int:

@@ -976,3 +976,44 @@ def test_stopping_between_pages_that_need_turning(tmp_path):
             raise Enough
     with pytest.raises(Enough):
         src.read_page(0, [], going)
+
+
+def signing_places(text, x=40.0):
+    """Which of these printed lines gets a signature area. "  " starts the next box."""
+    out = []
+    for line in text if isinstance(text, list) else [text]:
+        words, at = [], x
+        for cell in line.split("  "):
+            for w in cell.split():
+                words.append(redactor.Word(at, 100, at + 5 * len(w), 110, w))
+                at += 5 * len(w) + 3
+            at += 40
+        if any(f.kind == "signature" for f in redactor.detect(words, redactor.Profile([], []))):
+            out.append(line)
+    return out
+
+
+def test_a_mention_of_a_signature_is_not_blacked_out():
+    assert not signing_places([
+        "At any time during 2025, did you have a financial interest in or signature authority over a financial account",
+        "Accounts (FBAR), to report that financial interest or signature authority? See FinCEN Form 114",
+        "signature authority over a financial account located in a foreign country",
+        "have an interest in or a signature or other authority over a bank account",
+        "have an interest in or a Signature or authority over a bank account",  # as OCR reads it
+        "IRS e-file Signature Authorization",
+        "identification number (PIN) as my signature for the electronic funds withdrawal",
+        "to enter or generate my PIN as my",
+        "signature on the income tax return (original or amended) I am now authorizing",
+        "Taxpayers must sign Form 8879 by handwritten signature, or electronic signature if supported",
+        "mechanical device (such as a signature pen), or computer software"])
+
+
+def test_every_place_to_sign_is_still_blacked_out():
+    places = ["Your signature", "Your signature  Date  Your occupation", "Spouse\u2019s signature. If a joint return, both must sign.",
+              "Preparer's signature  Date", "ERO's signature", "Signature of officer  Date  Title", "Signature",
+              "Signature of partner or limited liability company member", "SIGNATURE", "Signature:", "signature:", "signature",
+              "Taxpayer signature", "Taxpayer or spouse signature (both must sign if this is a joint return)",
+              "authorized signature", "taxpayer signature  date", "signature of taxpayer", "Electronic signature",
+              "Name  Signature  Date", "Sign Here  Signature of fiduciary or officer representing fiduciary",
+              "Enter the date beside your signature", "Signature (authorized officer)  Date", "X  signature"]
+    assert signing_places(places) == places
