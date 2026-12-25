@@ -877,3 +877,9 @@ def test_many_headings_do_not_end_the_search_for_names():
                "Beginning Basis | 4", "Rental Real Estate | 5", "Royalty Jones | 6", "Dev Price | 7")
     people = [n for _, n in redactor.find_people(redactor.make_rows(page))[0]]
     assert people == ["Royalty Jones", "Dev Price"], people
+    page = lay("Name of partner | Type", "Real Estate Investments LLC | 1", "Rental Income Total | 2",
+               "Capital Investment Partners | 3", "Property Holding Trust | 4", "Dev Price | 5")
+    found = redactor.find_people(redactor.make_rows(page))[0]
+    # The column can be narrower than the name, so "LLC" is not always seen.
+    assert found == [("Business", "Real Estate Investments"), ("Business", "Capital Investment Partners"),
+                     ("Business", "Property Holding Trust"), ("Person", "Dev Price")], found

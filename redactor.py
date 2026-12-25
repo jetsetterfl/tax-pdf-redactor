@@ -1267,7 +1267,7 @@ def is_heading(tokens: list[str]) -> bool:
 def person_name(words: list[Word], labelled: bool = False) -> str | None:
     """The words as a person's name, or None if they do not look like one. `labelled` means they
     stand in a box for a first or last name, where a heading is not expected."""
-    toks = []
+    toks, cut = [], False
     for w in words:
         t = w.text.strip("|[](){}:;,.*_\u2014-")
         if toks and t.lower() in TITLES:
@@ -1275,6 +1275,9 @@ def person_name(words: list[Word], labelled: bool = False) -> str | None:
         if len(t) > 1 and any(c.isdigit() for c in t):
             break  # an SSN or amount: the name has ended
         if t.lower() in FORM_WORDS:
+            if toks and heading_word(toks[-1]) and sum(len(x) > 1 and not heading_word(x) for x in toks) > 1:
+                cut = True  # "Marisol Okonkwo Total Income": the next column after a complete name
+                break
             return None
         if t.lower() in PARTICLES or (t[:1].isupper() and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
             toks.append(t)
@@ -1283,7 +1286,7 @@ def person_name(words: list[Word], labelled: bool = False) -> str | None:
         end = len(toks)
         while end and heading_word(toks[end - 1]):
             end -= 1
-        if len(toks) - end > 1 and sum(len(t) > 1 for t in toks[:end]) > 1:
+        if len(toks) - end > (0 if cut else 1) and sum(len(t) > 1 for t in toks[:end]) > 1:
             toks = toks[:end]
         if is_heading(toks):
             return None
@@ -1481,7 +1484,7 @@ def find_people(rows: list[Row]) -> tuple[list[tuple[str, str]], list[str]]:
                     break
                 bottom, words = line.y1, one_cell(words)
                 text = " ".join(w.text for w in words).strip("|[] ")
-                if is_heading(re.findall(r"[^\W\d_]+", text)):
+                if is_heading(re.findall(r"[^\W\d_]+", text)) and not looks_like_business(text):
                     continue  # more headings: the names can still follow
                 if not is_form_text(words) and looks_like_business(text):
                     people.append(("Business", text))

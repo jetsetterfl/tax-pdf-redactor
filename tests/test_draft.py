@@ -363,6 +363,9 @@ def test_headings_are_not_people():
                  "Ada Gross", "Alicia Key", "Maddox Prior", "Nguyen Thi Loan"):
         assert read(text) == text
     assert read("Marisol Okonkwo Total Losses") == "Marisol Okonkwo"
+    assert read("Marisol Okonkwo Total Income") == "Marisol Okonkwo"
+    assert read("Marisol Reyes Holding 123-45-6789") == "Marisol Reyes Holding"
+    assert read("Total Income") is None and read("Net Rental Income") is None
     for text in ("Royalty Jones", "Ana Holding", "Sven Loss", "Holding Marie Berg", "Ann Books"):  # one such word is not enough
         assert read(text) == text
     assert not redactor.HEADING_WORDS & redactor.COMMON_NAMES
