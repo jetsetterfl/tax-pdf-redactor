@@ -1018,7 +1018,8 @@ def test_every_place_to_sign_is_still_blacked_out():
               "Name  Signature  Date", "Sign Here  Signature of fiduciary or officer representing fiduciary",
               "Enter the date beside your signature", "Signature (authorized officer)  Date",
               "Signature  Authorization number  Date", "signature of taxpayer or authorized representative",
-              "signature if joint return both must sign", "X  signature"]
+              "signature if joint return both must sign",
+              "a Signature of officer", "a Signature  Date", "a signature of officer", "X  signature"]
     assert signing_places(places) == places
 
 

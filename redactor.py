@@ -1407,7 +1407,10 @@ def mentions_signature(row: Row, own: list[int]) -> bool:
     after = " ".join(norm(w.text) for w in words[i + 1:min(i + 4, end + 1)])
     if re.match(r"(?:or (?:other )?)?authori(?:ty|ties|[sz]ations?)\b", after):  # to use an account, or to file for someone
         return True
-    before = words[i - 1].text.strip("([|_") if phrase_start(row, i) < i else ""
+    start = phrase_start(row, i)
+    before = words[i - 1].text.strip("([|_") if start < i else ""
+    if before == "a" and start == i - 1:
+        return False  # the letter of a row on the form: "a Signature of officer"
     if not words[i].text.strip("([|_")[:1].islower():
         return before in {"a", "my"}  # OCR can read a small s as a capital
     if before in {"a", "the", "my", "or", "and", "as", "by", "of", "for", "electronic", "handwritten"}:
