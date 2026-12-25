@@ -389,6 +389,11 @@ def entity_hits(row: Row, people: list[Person]):
                 k += 1
 
 
+def tells(key: str) -> bool:
+    """Is this part of a name more than an initial? One Chinese character is a whole name."""
+    return len(key) > 1 or key >= "\u2e80"
+
+
 def name_hits(row: Row, people: list[Person]):
     """Yield (word indexes, label) for each printed name or part of a name."""
     firsts: dict[str, set[int]] = {}
@@ -415,7 +420,7 @@ def name_hits(row: Row, people: list[Person]):
             # Either half of a double name can be printed alone.
             halves = [h for h in re.split(r"[-\u2010-\u2015]", text) if len(norm(h)) > 1]
             for key, part in [(t, text), *((norm(h), h) for h in halves if len(halves) > 1)]:
-                if len(key) > 1:
+                if tells(key):
                     (others if i else firsts).setdefault(key, set()).add(n)
                     shown.setdefault(key, mask(part))
 
@@ -1302,7 +1307,7 @@ def person_name(words: list[Word], labelled: bool = False, named: bool = False) 
                 cut = True  # "Marisol Okonkwo Total Income": the next column after a complete name
                 break
             return None
-        if t.lower() in PARTICLES or ((t[:1].isupper() or small) and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
+        if t.lower() in PARTICLES or ((not t[:1].islower() or small) and re.fullmatch(r"[^\W\d_][^\W\d_'\u2019.-]*(?:['\u2019.-][^\W\d_]+)*", t)):
             toks.append(t)
     if not labelled:
         # Several heading words after a name that is already complete are the next column.
@@ -1514,7 +1519,7 @@ def find_people(rows: list[Row], doubts: list[str] | None = None) -> tuple[list[
             # A heading is often centered over its column, so names can start well to its left.
             first = phrase_start(row, own[0])
             left = row.words[first - 1].x1 if first else 0
-            before = len(people)
+            before, maybe = len(people), []
             bottom, misses = row.y1, -2  # the heading may run on for a few lines
             for line, words in beneath(rows, r, left, right_edge(row, own[-1], 120), 420):
                 if line.y0 - bottom > 30 or misses > 1:
@@ -1522,10 +1527,8 @@ def find_people(rows: list[Row], doubts: list[str] | None = None) -> tuple[list[
                 bottom, words = line.y1, one_cell(words)
                 text = " ".join(w.text for w in words).strip("|[] ")
                 if is_heading(re.findall(r"[^\W\d_]+", text)) and not looks_like_business(text):
-                    # Below a name, or in a row with numbers, it can be someone's name after all.
-                    if like_heading(words) and (len(people) > before or any(
-                            c.isdigit() for w in line.words if w.x0 > words[-1].x1 for c in w.text)):
-                        doubts.append(text)
+                    if like_heading(words):
+                        maybe.append(text)
                     continue  # more headings: the names can still follow
                 if not is_form_text(words) and looks_like_business(text):
                     people.append(("Business", text))
@@ -1533,6 +1536,8 @@ def find_people(rows: list[Row], doubts: list[str] | None = None) -> tuple[list[
                     people.append(("Person", name))
                 else:
                     misses += 1
+            if len(people) > before:  # a list of names, so one of these can be a name after all
+                doubts += maybe
         # "TIN ____ Name ____": filled in on the same line (Schedule K-1, disregarded entity)
         for m in re.finditer(r"\bTIN\b.{0,60}?\b(Name)\b", row.text, re.I):
             words = one_cell(row.words[row.span(*m.span(1))[0] + 1:])
@@ -1960,7 +1965,7 @@ def left_out(name: str, profile: Profile) -> set[str]:
     """The words of a name that the list would not hide. A phrase on it does not hide its single words."""
     words = [Word(9 * i, 0, 9 * i + 8, 10, t) for i, t in enumerate(name.split())]
     hits = [r for f in detect(words, profile) if f.kind in {"name", "custom"} for r in f.rects]
-    return {t for w in words if not covered(w, hits) and len(t := norm(w.text)) > 1}
+    return {t for w in words if not covered(w, hits) and tells(t := norm(w.text))}
 
 
 def unlisted_names(pages: list[PageState], profile: Profile, draft: Draft | None = None) -> list[tuple[str, str, list[int]]]:
@@ -2104,8 +2109,10 @@ def safe_stem(stem: str, profile: Profile) -> str:
         hits = [lab for _, lab in name_hits(Row([word]), profile.people)]
         if not hits:  # be stricter here than on a page: any listed name inside the word counts
             plain = norm(text)
+            runs = {norm(x) for x in re.findall(r"[^\W\d_]+", text)}  # "grant2025"
             hits = [mask(t) if p.letters else "" for p in profile.people if not p.entity for t in p.name.split()
-                    if len(norm(t)) > 3 and norm(t) not in COMMON_NAMES and norm(t) in plain]
+                    if len(norm(t)) > 3 and norm(t) not in COMMON_NAMES and norm(t) in plain
+                    or len(norm(t)) > 1 and norm(t) in runs]
         if not hits:
             return None
         return " ".join(m[:-3] for m in hits[0].split() if MASKED.fullmatch(m))

@@ -932,7 +932,22 @@ def test_a_heading_that_may_be_a_name_is_mentioned():
     mary = redactor.Person("Mary Smith", "Partner")
     assert asked(table_of("Mary Smith", "Royalty Holding"), mary) == [1]
     assert not asked(table_of("Mary Smith", "Royalty Holding"), mary, redactor.Person("Royalty Holding", "Partner 2"))
-    assert not asked(table_of("Passive Activity Type", "Mary Smith"), mary)
+    assert asked(table_of("Royalty Holding", "Mary Smith"), mary) == [1]
+    assert not asked(table_of("Passive Activity Type"), mary)
+
+
+def test_a_name_of_one_chinese_character_is_hidden():
+    li = redactor.Person("Li \u738b", "Taxpayer")
+    assert not redactor.left_out("Li \u738b", redactor.Profile([li], []))
+    found = redactor.detect([redactor.Word(0, 0, 12, 10, "\u738b")], redactor.Profile([li], []))
+    assert [f.kind for f in found] == ["name"]
+    assert redactor.left_out("Li \u738b", redactor.Profile([redactor.Person("Li Ng", "Taxpayer")], [])) == {"\u738b"}
+
+
+def test_an_everyday_surname_beside_a_year_leaves_the_file_name():
+    profile = redactor.Profile([redactor.Person("Will Grant", "Taxpayer")], [])
+    assert "grant" not in redactor.redacted_name("grant2025", profile).lower()
+    assert "2025" in redactor.redacted_name("return 2025", profile)
 
 
 def test_a_surname_like_a_legal_form_is_not_dropped():
