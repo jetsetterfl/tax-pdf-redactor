@@ -137,10 +137,7 @@ class Session:
         self.raw = b""
         draft = redactor.make_draft([self.pages])
         self.log("Drawing the pages")
-        pictures = []
-        for n, page in enumerate(self.src.doc):
-            pictures.append(page.get_pixmap(dpi=round(self.src.dpi(n, 150)), alpha=False).tobytes("jpeg", jpg_quality=75))
-            self.step(len(pictures), len(self.pages))
+        pictures = redactor.pictures(self.src, 150, 75, self.step)
         self.originals, self.shapes = pictures, [page.rect for page in self.src.doc]
         self.rows = [[r for words in (p.native, p.ocr) for r in redactor.make_rows(words)] for p in self.pages]
         self.draft = draft
@@ -186,12 +183,9 @@ class Session:
                  for n, areas in boxes.items() for r in [self.src.doc[n].rect]}
         result = redactor.redact_document(self.src, self.pages, profile, keep, ssn, rects, self.log, self.step)
         self.log("Drawing the pages")
-        images = []
-        with pymupdf.open(stream=result.data) as done:
-            for p in done:
-                images.append(p.get_pixmap(dpi=170).tobytes("jpeg", jpg_quality=80))
-                self.step(len(images), len(done))
-            self.sizes = [[p.rect.width, p.rect.height] for p in done]
+        done = redactor.Document(result.data)
+        images = redactor.pictures(done, 170, 80, self.step)
+        self.sizes = [[p.rect.width, p.rect.height] for p in done.doc]
         self.images, self.applied = images, sent
         self.save_name = redactor.redacted_name(Path(self.name).stem, profile)
         self.result, self.phase = result, "result"

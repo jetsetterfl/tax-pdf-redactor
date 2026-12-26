@@ -16,16 +16,21 @@ import getpass
 import io
 import json
 import math
+import multiprocessing
 import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import tomllib
 import unicodedata
 from collections import Counter, OrderedDict, deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -40,6 +45,7 @@ __version__ = "0.9.0"
 OCR_DPI = 300
 OUT_DPI = 200
 MAX_ROUNDS = 5
+MANY_PAGES = 15  # from here on, helpers save more time than they take to start
 PREFIX = "Redacted_"
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}  # no flashing console on Windows
 
@@ -1077,7 +1083,46 @@ class Document:
         except Exception as e:
             raise RedactionError(f"not a readable PDF ({type(e).__name__})") from None
         self.doc.bake()  # turn form fields and notes into ordinary page content
+        self.opened_with = data, password  # for the helpers, which open it themselves
+        self.helpers: ProcessPoolExecutor | None = None
         self.readings: dict[tuple, OrderedDict] = {}  # what OCR read, so the same picture is never read twice
+
+    @contextmanager
+    def helped(self):
+        """Within this, a long return has helper processes. Python uses one core at a time, so
+        without them Tesseract waits for pages to be drawn and searched."""
+        count = 0 if self.helpers else helper_count(len(self.doc), len(self.opened_with[0]))
+        pool = None
+        if count:
+            try:
+                pool = ProcessPoolExecutor(count, multiprocessing.get_context("spawn"), start_helping, self.opened_with)
+                pool.submit(int).result()
+            except (OSError, BrokenProcessPool):  # not allowed here: work without them
+                if pool:
+                    pool.shutdown(cancel_futures=True)
+                pool = None
+        if not pool:
+            yield
+            return
+        self.helpers = pool
+        try:
+            yield
+        except BrokenProcessPool:
+            raise RedactionError("a helper program stopped before the work was done. Try again") from None
+        finally:
+            self.helpers = None
+            pool.shutdown(cancel_futures=True)
+
+    def ask(self, work, *args):
+        """Have a helper do some work. Without helpers it is done here, when the result is asked for."""
+        return self.helpers.submit(work, *args).result if self.helpers else lambda: work(*args)
+
+    def ask_page(self, work: str, n: int, *args):
+        """Like `ask`, for one of the methods below that take a page number first."""
+        if self.helpers:
+            return self.helpers.submit(help_with_page, work, n, self.doc[n].rotation, args).result
+        done = getattr(self, work)(n, *args)
+        return lambda: done
 
     def dpi(self, n: int, wanted: float) -> float:
         """The wanted sharpness, less for a very large page so it still fits in memory."""
@@ -1105,10 +1150,10 @@ class Document:
             known.move_to_end(key)
             words = known[key]
             return lambda: list(words)
-        picture = {"plain": self.png, "no lines": self.png_without_lines, "views": self.other_views}[kind](n, rects)
+        picture = self.ask_page({"plain": "png", "no lines": "png_without_lines", "views": "other_views"}[kind], n, rects)
 
         def read():
-            words = read_views(picture) if kind == "views" else ocr(*picture)
+            words = read_views(picture()) if kind == "views" else ocr(*picture())
             known[key] = words
             while len(known) > MAX_ROUNDS + 2:  # the page as it was, and one for each round of checking
                 known.popitem(last=False)
@@ -1122,6 +1167,15 @@ class Document:
         pix = self.render(n, OCR_DPI, rects)
         plain = without_lines(pix.samples, pix.width, pix.height, self.dpi(n, OCR_DPI))
         return pymupdf.Pixmap(pymupdf.csGRAY, pix.width, pix.height, plain, False).tobytes("png"), self.dpi(n, OCR_DPI)
+
+    def jpeg(self, n: int, rects: list[pymupdf.Rect]) -> bytes:
+        """The page as it goes into the redacted PDF."""
+        return self.render(n, OUT_DPI, rects).tobytes("jpeg", jpg_quality=80)
+
+    def screen(self, n: int, dpi: float, quality: int) -> bytes:
+        """The page in color, to show in the window."""
+        pix = self.doc[n].get_pixmap(dpi=round(self.dpi(n, dpi)), alpha=False)
+        return pix.tobytes("jpeg", jpg_quality=quality)
 
     def other_views(self, n: int, rects: list[pymupdf.Rect] = ()) -> list[tuple[bytes, float, pymupdf.Matrix]]:
         """Pictures of the page for text the plain one misses: pale, sideways or upside down."""
@@ -1804,6 +1858,47 @@ def workers() -> int:
     return max(1, (os.cpu_count() or 2) - 1)
 
 
+def helper_count(pages: int, size: int) -> int:
+    """How many helpers to use for a return. Each holds a copy of the file."""
+    count = min(6, workers() // 3)
+    return 0 if pages < MANY_PAGES or count < 2 else 2 if size > 60 * 10**6 else count
+
+
+def start_helping(data: bytes, password: str):
+    """What a helper does first: open the return, and make sure to end when the program that started it does."""
+    global helped_document
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is for that program, which then ends us
+    parent = multiprocessing.parent_process()
+    threading.Thread(target=lambda: (parent.join(), os._exit(1)), daemon=True).start()
+    helped_document = Document(data, password)
+
+
+def help_with_page(work: str, n: int, turn: int, args: tuple):
+    helped_document.doc[n].set_rotation(turn)
+    return getattr(helped_document, work)(n, *args)
+
+
+def ahead_of(src: Document, jobs):
+    """Go through (key, function that asks for the work) and give (key, result), in order. Helpers
+    are asked some way ahead. Without them, each job is asked for just before its result is used."""
+    asked: deque = deque()
+    for key, job in jobs:
+        asked.append((key, job()))
+        if len(asked) > (workers() if src.helpers else 0):
+            key, result = asked.popleft()
+            yield key, result()
+    for key, result in asked:
+        yield key, result()
+
+
+def pictures(src: Document, dpi: float, quality: int, step=lambda done, total: None) -> list[bytes]:
+    """All pages, to show in the window."""
+    count = len(src.doc)
+    with src.helped():
+        jobs = ((n, lambda n=n: src.ask_page("screen", n, dpi, quality)) for n in range(count))
+        return [picture for _, picture in counted(ahead_of(src, jobs), step, 0, count)]
+
+
 def in_turn(pool: ThreadPoolExecutor, work, items):
     """Like pool.map, but prepares only a few items ahead, so a long return's pictures
     are not all in memory at once."""
@@ -1840,7 +1935,7 @@ def read_document(data: bytes, password: str = "", log=print, step=lambda done, 
     src = Document(data, password)
     count = len(src.doc)
     log(f"  reading {count_of(count)}...")
-    with ThreadPoolExecutor(max_workers=workers()) as pool:
+    with src.helped(), ThreadPoolExecutor(max_workers=workers()) as pool:
         first = list(counted(in_turn(pool, run, (src.reading("plain", n) for n in range(count))), step, 0, 2 * count))
         pages = [src.read_page(n, words, lambda: step(count, 2 * count)) for n, words in enumerate(first)]
         boxes = in_turn(pool, run, (src.reading("no lines", n) for n in range(count)))
@@ -1886,6 +1981,7 @@ def build(src: Document, pages: list[PageState]) -> tuple[pymupdf.Document, list
     """A new PDF of the redacted pages."""
     out = pymupdf.open()
     items: list[Item] = []
+    ready = ahead_of(src, ((n, lambda n=n, p=p: src.ask_page("jpeg", n, p.rects)) for n, p in enumerate(pages) if not p.withheld))
     for n, p in enumerate(pages):
         size = src.doc[n].rect
         page = out.new_page(width=size.width, height=size.height)
@@ -1894,13 +1990,47 @@ def build(src: Document, pages: list[PageState]) -> tuple[pymupdf.Document, list
             page.insert_text((40, 60), "[PAGE WITHHELD: could not be read, so could not be checked]",
                              fontsize=10, color=(1, 1, 1))
             continue
-        pix = src.render(n, OUT_DPI, p.rects)
-        page.insert_image(page.rect, stream=pix.tobytes("jpeg", jpg_quality=80))
+        page.insert_image(page.rect, stream=next(ready)[1])
         items += [Item(n + 1, kind, label) for kind, label in add_text(page, p)]
     return out, items
 
 
-def redact_document(src: Document, pages: list[PageState], profile: Profile, keep: set[str], ssn: str,
+@dataclass
+class Search:
+    """What to look for, in a form a helper can be sent."""
+    profile: Profile
+    keep: set[str]
+    ssn: str
+    seeds: dict[str, str]  # numbers learned so far
+
+    def look(self, words: list[Word], adjacent: bool = True) -> list[Finding]:
+        return detect(words, self.profile, seeds=self.seeds, keep=self.keep, ssn=self.ssn, adjacent=adjacent)
+
+    def turned(self, reading: Reading, upright: list[Word], adjacent: bool = True) -> list[Finding]:
+        # A column of amounts read sideways can look like a long number with hardly a digit in it.
+        found = [f for f in self.look(reading.beyond(upright), adjacent)
+                 if f.kind != "number" or sum(c.isdigit() for c in f.text) > 2]
+        for f in found:
+            f.rects = [r * reading.back for r in f.rects]
+        return found
+
+    def page(self, p: PageState) -> list[Finding]:
+        """Look through every reading of a page."""
+        return self.look(p.native) + self.look(p.ocr) + [f for r in p.others for f in self.turned(r, p.ocr)]
+
+    def painted(self, p: PageState, boxed: list[Word], views: list[Reading]) -> list[Finding]:
+        """Look through what can still be read of a painted page."""
+        found = self.look(p.visible, False) + self.look(p.kept(), False) + self.look(boxed, False)
+        return found + [f for r in views for f in self.turned(r, p.visible, False)]
+
+
+def redact_document(src: Document, *args, **how) -> Result:
+    """Redact a document. See `redact_pages` for what it takes."""
+    with src.helped():
+        return redact_pages(src, *args, **how)
+
+
+def redact_pages(src: Document, pages: list[PageState], profile: Profile, keep: set[str], ssn: str,
                    boxes: dict[int, list[pymupdf.Rect]] | None = None, log=print,
                    step=lambda done, total: None) -> Result:
     """Redact a document. `boxes` are extra areas a person marked, by page index."""
@@ -1911,21 +2041,12 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
             raise RedactionError(f'the replacement label "{p.label}" itself contains something on your list')
     seeds: dict[str, str] = {}
 
-    def look(words, adjacent=True):
-        return detect(words, profile, seeds=seeds, keep=keep, ssn=ssn, adjacent=adjacent)
+    def search() -> Search:
+        return Search(profile, keep, ssn, dict(seeds))
 
-    def look_everywhere(p: PageState) -> list[Finding]:
-        found = look(p.native) + look(p.ocr)
-        for reading in p.others:
-            found += turned(look(reading.beyond(p.ocr)), reading)
-        return found
-
-    def turned(found: list[Finding], reading: Reading) -> list[Finding]:
-        # A column of amounts read sideways can look like a long number with hardly a digit in it.
-        found = [f for f in found if f.kind != "number" or sum(c.isdigit() for c in f.text) > 2]
-        for f in found:
-            f.rects = [r * reading.back for r in f.rects]
-        return found
+    def look_everywhere() -> list[list[Finding]]:
+        now = search()
+        return [found for _, found in ahead_of(src, ((n, lambda p=p: src.ask(now.page, p)) for n, p in enumerate(pages)))]
 
     rank = ["number", "id", "pin", "account", "ein", "ssn"]  # keep the most specific kind
 
@@ -1939,10 +2060,10 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
 
     with ThreadPoolExecutor(max_workers=workers()) as pool:
         # Learn every number in the file first, so page 1 benefits from page 9.
-        learn([f for p in pages for f in look_everywhere(p)])
-        for n, p in enumerate(pages):
-            p.findings = [Finding("custom", "[REMOVED]", [b], by_hand=True) for b in (boxes or {}).get(n, [])]
-            p.findings += look_everywhere(p)
+        learn([f for found in look_everywhere() for f in found])
+        for n, found in enumerate(look_everywhere()):
+            pages[n].findings = [Finding("custom", "[REMOVED]", [b], by_hand=True) for b in (boxes or {}).get(n, [])]
+            pages[n].findings += found
 
         # Read the painted pages again until nothing sensitive is legible.
         todo = [n for n in range(count) if not pages[n].withheld]
@@ -1951,13 +2072,16 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
             again = in_turn(pool, run, (src.reading("plain", n, pages[n].rects) for n in todo))
             closer = in_turn(pool, run, (src.reading("views", n, pages[n].rects) if pages[n].pictures else list for n in todo))
             boxes_read = in_turn(pool, run, (src.reading("no lines", n, pages[n].rects) for n in todo))
+
+            def checks():
+                for n, words, boxed, views in zip(todo, again, boxes_read, closer):
+                    pages[n].visible = add_boxed(words, boxed)
+                    now, shown = search(), replace(pages[n], ocr=[], others=[])  # less to send
+                    yield (n, now, shown, boxed, views), lambda: src.ask(now.painted, shown, boxed, views)
             dirty = []
-            for n, words, boxed, views in counted(zip(todo, again, boxes_read, closer), step, 0, len(todo)):
-                words = add_boxed(words, boxed)
-                pages[n].visible = words
-                new = look(words, adjacent=False) + look(pages[n].kept(), adjacent=False) + look(boxed, adjacent=False)
-                for reading in views:
-                    new += turned(look(reading.beyond(words), adjacent=False), reading)
+            for (n, then, *read), new in counted(ahead_of(src, checks()), step, 0, len(todo)):
+                if then.seeds != seeds:  # a page before this one taught us a number since
+                    new = search().painted(*read)
                 if new:
                     learn(new)
                     pages[n].findings += new
@@ -1971,7 +2095,9 @@ def redact_document(src: Document, pages: list[PageState], profile: Profile, kee
     for _ in range(MAX_ROUNDS):
         out, items = build(src, pages)
         # Search the finished file's own text once more; hide anything found and build it again.
-        missed = {page.number: look([Word(*w[:5]) for w in page.get_text("words")], adjacent=False) for page in out}
+        now = search()
+        missed = dict(ahead_of(src, ((page.number, lambda w=[Word(*w[:5]) for w in page.get_text("words")]:
+                                      src.ask(now.look, w, False)) for page in out)))
         if not any(missed.values()):
             break
         for n, found in missed.items():
