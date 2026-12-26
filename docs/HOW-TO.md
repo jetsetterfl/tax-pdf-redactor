@@ -36,7 +36,8 @@ Each black box says what was there. Names show their first two letters, such as
 
 - **Your return stays on your computer.** The page opens in your web browser, but it is
   served by your own computer. Nothing is uploaded.
-- **The internet is used once,** to download a PDF component the first time you start it.
+- **The internet is used only to set it up.** The first start downloads a PDF component, and
+  Python if you don't have a suitable version. After that, only an update downloads anything.
 - **Nothing is saved until you press Save.** Until then the return is only in memory, and
   stopping Tax PDF Redactor clears it.
 - **Black boxes can't be lifted.** The new PDF holds pictures of the redacted pages, so
@@ -46,21 +47,41 @@ Tax PDF Redactor does the finding, but **you are the final check**. No tool catc
 
 ## Set up once
 
-Tax PDF Redactor needs two free helpers: **uv** runs the program, and **Tesseract** reads text from
-scanned pages. Follow the steps for your computer. Then download Tax PDF Redactor and unzip it
-somewhere you'll find it again, such as your Documents folder.
+You copy Tax PDF Redactor's files to your computer and run them there. You need three free
+helpers: **Git** copies the files, **uv** runs the program, and **Tesseract** reads text from
+scanned pages. Pick one way.
 
-### Mac
+### Let an AI assistant set it up
 
-You need [Homebrew](https://brew.sh). Open the **Terminal** app and run:
+An assistant that can run commands on your computer, such as Claude Code, Codex or Cursor, can
+follow the steps below for you. Copy the [instructions to paste in](../README.md#let-an-ai-assistant-set-it-up)
+from the README.
+
+**Don't give the assistant your original return.** It may be able to read files on your computer.
+Choose the PDF yourself on the Tax PDF Redactor page, and share only the redacted copy, after
+checking every page.
+
+### Set it up yourself
+
+Follow the steps for your computer, then [copy the files](#copy-the-files).
+
+#### Mac
+
+These come from [Homebrew](https://brew.sh). If you don't have it, install it first with the
+command on its page. It asks for your Mac's password, and sets up Git too. Follow what it says at
+the end, then open a new **Terminal** window and run:
 
 ```bash
 brew install uv tesseract
 ```
 
-### Windows
+#### Windows
 
 Open **PowerShell** from the Start menu and run these one at a time:
+
+```powershell
+winget install --id Git.Git
+```
 
 ```powershell
 winget install --id astral-sh.uv
@@ -72,33 +93,53 @@ winget install --id UB-Mannheim.TesseractOCR
 
 Then sign out of Windows and back in, so it notices the new programs.
 
-### Linux
+#### Linux
 
 Install uv from [its instructions](https://docs.astral.sh/uv/getting-started/installation/).
 Then, on Debian or Ubuntu:
 
 ```bash
-sudo apt install tesseract-ocr zenity
+sudo apt install git tesseract-ocr zenity
 ```
 
-On Fedora, use `sudo dnf install tesseract zenity`. `zenity` shows the file window. It's
+On Fedora, use `sudo dnf install git tesseract zenity`. `zenity` shows the file window. It's
 optional: without it, results go to your browser's download folder.
+
+#### Copy the files
+
+In a new Terminal or PowerShell window, run:
+
+```bash
+cd ~
+git clone https://github.com/jetsetterfl/tax-pdf-redactor.git
+```
+
+This makes a folder called `tax-pdf-redactor` in your home folder.
+
+**To update later,** stop Tax PDF Redactor, run `git pull` in that folder, and start it again.
 
 ## Start and stop
 
 | | Start | Stop |
 |---|---|---|
 | **Mac** | `scripts/mac/start.sh` | `scripts/mac/stop.sh` |
-| **Windows** | Double-click `start.bat` in `scripts\windows` | Double-click `stop.bat` in `scripts\windows` |
+| **Windows** | `scripts\windows\start.bat` | `scripts\windows\stop.bat` |
 | **Linux** | `scripts/linux/start.sh` | `scripts/linux/stop.sh` |
 
-**On Mac and Linux,** open Terminal and go to the Tax PDF Redactor folder: type `cd` and a space,
-drag the folder onto the window, and press Return. Then type the start command.
+In a new Terminal or PowerShell window, go to the folder first, then type the start command:
 
-**On Windows,** if a blue "Windows protected your PC" box appears, it's because the file was
-downloaded. If you got Tax PDF Redactor from its official page, press **More info**, then **Run anyway**.
+```bash
+cd ~/tax-pdf-redactor
+```
 
-The first start takes longer, because it downloads the PDF component.
+If you put it somewhere else, type `cd` and a space, drag the folder onto the window, and press Return.
+
+**On Windows,** you can also open `scripts`, then `windows`, in the folder and double-click
+`start.bat` or `stop.bat`. If a blue "Windows protected your PC" box appears, and you copied the
+files from the official repository, press **More info**, then **Run anyway**.
+
+The first start takes longer, because it downloads the PDF component, and Python if you don't have
+a suitable version.
 
 ## Redact a return
 
