@@ -49,13 +49,23 @@ Tax PDF Redactor does the finding, but **you are the final check**. No tool catc
 
 You copy Tax PDF Redactor's files to your computer and run them there. You need three free
 helpers: **Git** copies the files, **uv** runs the program, and **Tesseract** reads text from
-scanned pages.
+scanned pages. Pick one way.
 
-Use Claude Code, Codex, Cursor or a similar assistant? It can do this for you: paste in
-[these instructions](../README.md#let-an-ai-assistant-set-it-up). Otherwise, follow the steps
-for your computer, then [copy the files](#copy-the-files).
+### Let an AI assistant set it up
 
-### Mac
+An assistant that can run commands on your computer, such as Claude Code, Codex or Cursor, can
+follow the steps below for you. Copy the [instructions to paste in](../README.md#let-an-ai-assistant-set-it-up)
+from the README.
+
+**Don't give the assistant your original return.** It may be able to read files on your computer.
+Choose the PDF yourself on the Tax PDF Redactor page, and share only the redacted copy, after
+checking every page.
+
+### Set it up yourself
+
+Follow the steps for your computer, then [copy the files](#copy-the-files).
+
+#### Mac
 
 These come from [Homebrew](https://brew.sh). If you don't have it, install it first with the
 command on its page. It asks for your Mac's password, and sets up Git too. Follow what it says at
@@ -65,7 +75,7 @@ the end, then open a new **Terminal** window and run:
 brew install uv tesseract
 ```
 
-### Windows
+#### Windows
 
 Open **PowerShell** from the Start menu and run these one at a time:
 
@@ -83,7 +93,7 @@ winget install --id UB-Mannheim.TesseractOCR
 
 Then sign out of Windows and back in, so it notices the new programs.
 
-### Linux
+#### Linux
 
 Install uv from [its instructions](https://docs.astral.sh/uv/getting-started/installation/).
 Then, on Debian or Ubuntu:
@@ -95,7 +105,7 @@ sudo apt install git tesseract-ocr zenity
 On Fedora, use `sudo dnf install git tesseract zenity`. `zenity` shows the file window. It's
 optional: without it, results go to your browser's download folder.
 
-### Copy the files
+#### Copy the files
 
 In a new Terminal or PowerShell window, run:
 

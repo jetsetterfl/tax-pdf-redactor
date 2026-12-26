@@ -55,6 +55,7 @@ You need Git to copy this repository, [uv](https://docs.astral.sh/uv/) to run th
 
 ```bash
 brew install uv tesseract
+cd ~
 git clone https://github.com/jetsetterfl/tax-pdf-redactor.git
 cd tax-pdf-redactor
 scripts/mac/start.sh
@@ -71,15 +72,29 @@ winget install --id UB-Mannheim.TesseractOCR
 Sign out of Windows and back in, open PowerShell again, then:
 
 ```powershell
+cd ~
 git clone https://github.com/jetsetterfl/tax-pdf-redactor.git
 cd tax-pdf-redactor
 scripts\windows\start.bat
 ```
 
-**Linux,** and more detail for every system: see [Set up once](docs/HOW-TO.md#set-up-once).
+**Linux:** install uv from [its instructions](https://docs.astral.sh/uv/getting-started/installation/).
+Then, on Debian or Ubuntu:
+
+```bash
+sudo apt install git tesseract-ocr zenity
+cd ~
+git clone https://github.com/jetsetterfl/tax-pdf-redactor.git
+cd tax-pdf-redactor
+scripts/linux/start.sh
+```
 
 The page opens in your browser. The first start takes longer, because it downloads a PDF
-component, and Python if you don't have a suitable version.
+component, and Python if you don't have a suitable version. The
+[How-To guide](docs/HOW-TO.md#set-up-once) explains each step.
+
+**To update later,** stop Tax PDF Redactor, run `git pull` in the `tax-pdf-redactor` folder, and
+start it again.
 
 ## Use
 
@@ -89,7 +104,7 @@ New here? The [How-To guide](docs/HOW-TO.md) goes through it step by step. Run t
 | | Start | Stop |
 |---|---|---|
 | Mac | `scripts/mac/start.sh` | `scripts/mac/stop.sh` |
-| Windows | double-click `scripts\windows\start.bat` | double-click `scripts\windows\stop.bat` |
+| Windows | `scripts\windows\start.bat` | `scripts\windows\stop.bat` |
 | Linux | `scripts/linux/start.sh` | `scripts/linux/stop.sh` |
 
 1. **Choose the PDF.** Tax PDF Redactor drafts a list of the people, businesses and streets in it.
