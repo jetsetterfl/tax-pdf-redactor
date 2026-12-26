@@ -36,7 +36,8 @@ Each black box says what was there. Names show their first two letters, such as
 
 - **Your return stays on your computer.** The page opens in your web browser, but it is
   served by your own computer. Nothing is uploaded.
-- **The internet is used once,** to download a PDF component the first time you start it.
+- **The internet is used only to set it up.** The first start downloads a PDF component, and
+  Python if you don't have a suitable version. After that, only an update downloads anything.
 - **Nothing is saved until you press Save.** Until then the return is only in memory, and
   stopping Tax PDF Redactor clears it.
 - **Black boxes can't be lifted.** The new PDF holds pictures of the redacted pages, so
@@ -56,7 +57,9 @@ for your computer, then [copy the files](#copy-the-files).
 
 ### Mac
 
-You need [Homebrew](https://brew.sh), which also sets up Git. Open the **Terminal** app and run:
+These come from [Homebrew](https://brew.sh). If you don't have it, install it first with the
+command on its page. It asks for your Mac's password, and sets up Git too. Follow what it says at
+the end, then open a new **Terminal** window and run:
 
 ```bash
 brew install uv tesseract
@@ -97,10 +100,11 @@ optional: without it, results go to your browser's download folder.
 In a new Terminal or PowerShell window, run:
 
 ```bash
+cd ~
 git clone https://github.com/jetsetterfl/tax-pdf-redactor.git
 ```
 
-This makes a folder called `tax-pdf-redactor`, usually in your home folder.
+This makes a folder called `tax-pdf-redactor` in your home folder.
 
 **To update later,** stop Tax PDF Redactor, run `git pull` in that folder, and start it again.
 
@@ -115,16 +119,17 @@ This makes a folder called `tax-pdf-redactor`, usually in your home folder.
 In a new Terminal or PowerShell window, go to the folder first, then type the start command:
 
 ```bash
-cd tax-pdf-redactor
+cd ~/tax-pdf-redactor
 ```
 
-If it isn't found, type `cd` and a space, drag the folder onto the window, and press Return.
+If you put it somewhere else, type `cd` and a space, drag the folder onto the window, and press Return.
 
 **On Windows,** you can also open `scripts`, then `windows`, in the folder and double-click
 `start.bat` or `stop.bat`. If a blue "Windows protected your PC" box appears, and you copied the
 files from the official repository, press **More info**, then **Run anyway**.
 
-The first start takes longer, because it downloads the PDF component.
+The first start takes longer, because it downloads the PDF component, and Python if you don't have
+a suitable version.
 
 ## Redact a return
 

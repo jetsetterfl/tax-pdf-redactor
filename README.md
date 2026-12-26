@@ -32,11 +32,14 @@ Cursor, paste this in:
 ```text
 Set up https://github.com/jetsetterfl/tax-pdf-redactor on this computer, in my home folder.
 Read docs/HOW-TO.md in the repo and follow "Set up once" and "Start and stop" for my system.
-Install only what it lists, and ask me before each install. Then start it, and tell me how to
-stop it and start it again.
+Use what is already installed, and the folder if it is already there. Install only what the
+guide lists, and ask me before each install. If a step needs my password, or signing out, give
+me the exact step to do myself. Then start it, and tell me how to stop it and start it again.
 Do not open, read or search for my tax documents. I will choose the file myself in the
 browser page.
 ```
+
+If you have to sign out or restart partway, paste it in again afterwards.
 
 > [!IMPORTANT]
 > **Don't give the assistant your original return.** It may be able to read files on your
@@ -76,7 +79,7 @@ scripts\windows\start.bat
 **Linux,** and more detail for every system: see [Set up once](docs/HOW-TO.md#set-up-once).
 
 The page opens in your browser. The first start takes longer, because it downloads a PDF
-component.
+component, and Python if you don't have a suitable version.
 
 ## Use
 
