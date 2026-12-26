@@ -20,10 +20,68 @@ Works with Form 1040, W-2, 1099, Schedule K-1 (Forms 1065, 1120-S and 1041) and 
 returns, on Mac, Windows and Linux. It has been tested on official IRS forms filled with
 invented data, typed and scanned.
 
+## Install
+
+You need a Mac, Windows or Linux computer, not a phone. Pick one way.
+
+### Let an AI assistant set it up
+
+If you use an assistant that can run commands on your computer, such as Claude Code, Codex or
+Cursor, paste this in:
+
+```text
+Set up https://github.com/jetsetterfl/tax-pdf-redactor on this computer, in my home folder.
+Read docs/HOW-TO.md in the repo and follow "Set up once" and "Start and stop" for my system.
+Install only what it lists, and ask me before each install. Then start it, and tell me how to
+stop it and start it again.
+Do not open, read or search for my tax documents. I will choose the file myself in the
+browser page.
+```
+
+> [!IMPORTANT]
+> **Don't give the assistant your original return.** It may be able to read files on your
+> computer. Choose the PDF yourself on the Tax PDF Redactor page, and share only the redacted
+> copy, after checking every page.
+
+### Set it up yourself
+
+You need Git to copy this repository, [uv](https://docs.astral.sh/uv/) to run the program, and
+[Tesseract](https://tesseract-ocr.github.io/) to read scanned pages.
+
+**Mac,** with [Homebrew](https://brew.sh), in Terminal:
+
+```bash
+brew install uv tesseract
+git clone https://github.com/jetsetterfl/tax-pdf-redactor.git
+cd tax-pdf-redactor
+scripts/mac/start.sh
+```
+
+**Windows,** in PowerShell:
+
+```powershell
+winget install --id Git.Git
+winget install --id astral-sh.uv
+winget install --id UB-Mannheim.TesseractOCR
+```
+
+Sign out of Windows and back in, open PowerShell again, then:
+
+```powershell
+git clone https://github.com/jetsetterfl/tax-pdf-redactor.git
+cd tax-pdf-redactor
+scripts\windows\start.bat
+```
+
+**Linux,** and more detail for every system: see [Set up once](docs/HOW-TO.md#set-up-once).
+
+The page opens in your browser. The first start takes longer, because it downloads a PDF
+component.
+
 ## Use
 
-New here? Follow the [How-To guide](docs/HOW-TO.md). In short, install
-[uv](https://docs.astral.sh/uv/) and [Tesseract](https://tesseract-ocr.github.io/), then:
+New here? The [How-To guide](docs/HOW-TO.md) goes through it step by step. Run these from the
+`tax-pdf-redactor` folder:
 
 | | Start | Stop |
 |---|---|---|

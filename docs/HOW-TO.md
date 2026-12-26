@@ -46,13 +46,17 @@ Tax PDF Redactor does the finding, but **you are the final check**. No tool catc
 
 ## Set up once
 
-Tax PDF Redactor needs two free helpers: **uv** runs the program, and **Tesseract** reads text from
-scanned pages. Follow the steps for your computer. Then download Tax PDF Redactor and unzip it
-somewhere you'll find it again, such as your Documents folder.
+You copy Tax PDF Redactor's files to your computer and run them there. You need three free
+helpers: **Git** copies the files, **uv** runs the program, and **Tesseract** reads text from
+scanned pages.
+
+Use Claude Code, Codex, Cursor or a similar assistant? It can do this for you: paste in
+[these instructions](../README.md#let-an-ai-assistant-set-it-up). Otherwise, follow the steps
+for your computer, then [copy the files](#copy-the-files).
 
 ### Mac
 
-You need [Homebrew](https://brew.sh). Open the **Terminal** app and run:
+You need [Homebrew](https://brew.sh), which also sets up Git. Open the **Terminal** app and run:
 
 ```bash
 brew install uv tesseract
@@ -61,6 +65,10 @@ brew install uv tesseract
 ### Windows
 
 Open **PowerShell** from the Start menu and run these one at a time:
+
+```powershell
+winget install --id Git.Git
+```
 
 ```powershell
 winget install --id astral-sh.uv
@@ -78,25 +86,43 @@ Install uv from [its instructions](https://docs.astral.sh/uv/getting-started/ins
 Then, on Debian or Ubuntu:
 
 ```bash
-sudo apt install tesseract-ocr zenity
+sudo apt install git tesseract-ocr zenity
 ```
 
-On Fedora, use `sudo dnf install tesseract zenity`. `zenity` shows the file window. It's
+On Fedora, use `sudo dnf install git tesseract zenity`. `zenity` shows the file window. It's
 optional: without it, results go to your browser's download folder.
+
+### Copy the files
+
+In a new Terminal or PowerShell window, run:
+
+```bash
+git clone https://github.com/jetsetterfl/tax-pdf-redactor.git
+```
+
+This makes a folder called `tax-pdf-redactor`, usually in your home folder.
+
+**To update later,** stop Tax PDF Redactor, run `git pull` in that folder, and start it again.
 
 ## Start and stop
 
 | | Start | Stop |
 |---|---|---|
 | **Mac** | `scripts/mac/start.sh` | `scripts/mac/stop.sh` |
-| **Windows** | Double-click `start.bat` in `scripts\windows` | Double-click `stop.bat` in `scripts\windows` |
+| **Windows** | `scripts\windows\start.bat` | `scripts\windows\stop.bat` |
 | **Linux** | `scripts/linux/start.sh` | `scripts/linux/stop.sh` |
 
-**On Mac and Linux,** open Terminal and go to the Tax PDF Redactor folder: type `cd` and a space,
-drag the folder onto the window, and press Return. Then type the start command.
+In a new Terminal or PowerShell window, go to the folder first, then type the start command:
 
-**On Windows,** if a blue "Windows protected your PC" box appears, it's because the file was
-downloaded. If you got Tax PDF Redactor from its official page, press **More info**, then **Run anyway**.
+```bash
+cd tax-pdf-redactor
+```
+
+If it isn't found, type `cd` and a space, drag the folder onto the window, and press Return.
+
+**On Windows,** you can also open `scripts`, then `windows`, in the folder and double-click
+`start.bat` or `stop.bat`. If a blue "Windows protected your PC" box appears, and you copied the
+files from the official repository, press **More info**, then **Run anyway**.
 
 The first start takes longer, because it downloads the PDF component.
 
