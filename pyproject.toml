@@ -1,6 +1,6 @@
 [project]
 name = "tax-pdf-redactor"
-version = "0.9.0"
+version = "0.9.1"
 description = "Redact personal data from US tax PDFs on your own computer before sharing them"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

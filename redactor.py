@@ -41,7 +41,7 @@ import pymupdf
 pymupdf.TOOLS.mupdf_display_errors(False)
 pymupdf.TOOLS.mupdf_display_warnings(False)
 
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 OCR_DPI = 300
 OUT_DPI = 200
 MAX_ROUNDS = 5

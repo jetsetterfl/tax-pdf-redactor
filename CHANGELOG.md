@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 
 - Faster on returns of 15 pages or more, by using more of the computer's cores. The result is the same.
 
