@@ -59,10 +59,11 @@ def always(monkeypatch):
 
 def children() -> set[int]:
     if os.name == "nt":
-        out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                              f"(Get-CimInstance Win32_Process -Filter 'ParentProcessId={os.getpid()}').ProcessId"],
-                             capture_output=True, text=True).stdout
-        return {int(x) for x in out.split()}
+        # Only Python, because PowerShell itself is a child of ours while it looks.
+        ask = (f"Get-CimInstance Win32_Process | Where-Object {{ $_.ParentProcessId -eq {os.getpid()} "
+               "-and $_.Name -like 'python*' } | ForEach-Object { $_.ProcessId }")
+        run = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True, check=True)
+        return {int(x) for x in run.stdout.split()}
     out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
     rows = [line.split(None, 2) for line in out.splitlines()]
     return {int(r[0]) for r in rows if int(r[1]) == os.getpid() and len(r) > 2 and "spawn_main" in r[2]}
@@ -139,7 +140,6 @@ def test_work_goes_on_without_helpers_when_they_cannot_start(always, monkeypatch
     assert len(pages) == 6
 
 
-@pytest.mark.skipif(os.name == "nt", reason="looks for processes the Unix way")
 def test_helpers_do_not_outlive_a_program_that_is_killed(tmp_path):
     """They hold a copy of the return, so they must go when the app goes, however it ends."""
     script = tmp_path / "work.py"
@@ -158,6 +158,9 @@ if __name__ == "__main__":
     run.wait()
 
     def alive(pid):
+        if os.name == "nt":
+            listed = subprocess.run(["tasklist", "/NH", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+            return str(pid) in listed.split()
         state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
         return bool(state) and not state.startswith("Z")
     for _ in range(50):
