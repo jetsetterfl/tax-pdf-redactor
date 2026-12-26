@@ -45,7 +45,7 @@ __version__ = "0.9.0"
 OCR_DPI = 300
 OUT_DPI = 200
 MAX_ROUNDS = 5
-MANY_PAGES = 25  # from here on, starting helpers takes less time than they save
+MANY_PAGES = 15  # from here on, helpers save more time than they take to start
 PREFIX = "Redacted_"
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}  # no flashing console on Windows
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Faster on returns of 15 pages or more, by using more of the computer's cores. The result is the same.
+
 ## 0.9.0
 
 First public version.

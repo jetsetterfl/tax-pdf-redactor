@@ -69,6 +69,19 @@ it needs, and `uv.lock` fixes its version.
 OCR confuses characters such as `0/O`, `1/l` and `8/B`. `FOLD` treats them as equal when
 looking for text that is already known.
 
+## Long returns
+
+Python runs on one core at a time, so drawing and searching the pages one by one keeps Tesseract
+waiting. From `MANY_PAGES` pages on, helper processes do that work (`Document.helped`):
+
+- `ask` and `ask_page` give a helper a search or a page to draw. Without helpers they do the
+  same work in place, so there is only one version of every step.
+- Results are used in page order, and a page is searched again if a page before it taught us a
+  number meanwhile. The result is the same as without helpers.
+- Each helper holds a copy of the return in memory, and nothing on disk. Helpers end with each job,
+  and by themselves if the program that started them is killed.
+- If a helper dies, the job stops with an error. If helpers can't be started, the work goes on without.
+
 ## The local page
 
 - Listens on `127.0.0.1` only, on a random port.
@@ -94,6 +107,7 @@ looking for text that is already known.
 | `test_business.py` | Schedule K-1 and business returns |
 | `test_app.py` | The local page's server: access rules and the full flow |
 | `test_review.py` | Every finding from the security review before release |
+| `test_large_files.py` | Helper processes: same result, stopping, crashes and leftovers |
 | `test_platforms.py` | Start and stop scripts, and each system's file window |
 | `test_private_files.py` | The guard against committing real documents |
 
